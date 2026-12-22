@@ -41,20 +41,32 @@ def run_stage(option: str, model: str = "all", resume: bool = False) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workflow", choices=["auto"], help="Detect local or Colab and run the matching workflow")
     parser.add_argument("--stage", choices=STAGES, help="Run one stage without the menu")
     parser.add_argument("--model", choices=["all", "lstm", "gru", "transformer"], default="all")
     parser.add_argument("--resume", action="store_true", help="Resume training from trusted latest checkpoints")
     args = parser.parse_args()
+    if args.workflow:
+        from workflows import automatic_workflow
+        return automatic_workflow(run_stage, args.model, args.resume)
     if args.stage:
         return run_stage(args.stage, args.model, args.resume)
     while True:
         print("\nISL pipeline")
         for key, (label, _) in STAGES.items():
             print(f"{key}. {label}")
+        print("13. Automatic workflow (local or Colab)")
         print("0. Exit")
         option = input("Select an option: ").strip()
         if option == "0":
             return 0
+        if option == "13":
+            from workflows import automatic_workflow
+            try:
+                automatic_workflow(run_stage)
+            except KeyboardInterrupt:
+                print("\nWorkflow interrupted.")
+            continue
         if option not in STAGES:
             print("Invalid option.")
             continue
