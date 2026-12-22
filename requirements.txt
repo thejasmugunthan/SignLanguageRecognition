@@ -11,3 +11,5 @@ mediapipe==0.10.21
 python-dotenv
 
 torch
+fastapi
+uvicorn[standard]

@@ -1,3 +1,4 @@
+import os
 import json
 import logging
 import torch
@@ -14,9 +15,7 @@ CHECKPOINT_DIR = PROJECT_ROOT / "artifacts" / "checkpoints"
 FEATURE_DIR = PROJECT_ROOT / "data" / "features" / "engineered"
 REPORTS_DIR = PROJECT_ROOT / "artifacts" / "reports"
 
-DEVICE = torch.device(
-    "cuda" if torch.cuda.is_available() else "cpu"
-)
+DEVICE = torch.device(os.environ.get("ISL_INFERENCE_DEVICE", "cpu"))
 
 
 def load_label_map():
@@ -57,7 +56,7 @@ def load_best_model():
     checkpoint = torch.load(
         checkpoint_path,
         map_location=DEVICE,
-        weights_only=False
+        weights_only=True
     )
 
     state_dict = checkpoint.get(
