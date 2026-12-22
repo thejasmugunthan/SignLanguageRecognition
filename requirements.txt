@@ -1,12 +1,13 @@
 # Add project dependencies here.
 
-opencv-python
-numpy
-pandas
+opencv-contrib-python==4.11.0.86
+numpy==1.26.4
+pandas==2.2.3
 tqdm
 matplotlib
 seaborn
 scikit-learn
-mediapipe
+mediapipe==0.10.21
 python-dotenv
 
+torch

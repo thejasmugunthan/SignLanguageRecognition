@@ -1,0 +1,74 @@
+"""Interactive entry point for the ISL development pipeline."""
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent
+STAGES = {
+    "1": ("Inspect models", "sign_language.tools.inspect_models"),
+    "2": ("Inspect dataset", "sign_language.data.inspect_dataset"),
+    "3": ("Validate dataset", "sign_language.preprocessing.dataset_validator"),
+    "4": ("Create dataset splits", "sign_language.preprocessing.dataset_splitter"),
+    "5": ("Preprocess videos", "sign_language.preprocessing.video_preprocessor"),
+    "6": ("Extract landmarks", "sign_language.features.landmark_extractor"),
+    "7": ("Build features", "sign_language.features.feature_builder"),
+    "8": ("Normalize features", "sign_language.features.feature_normalizer"),
+    "9": ("Train models", "sign_language.training.train"),
+    "10": ("Evaluate models", "sign_language.evaluation.evaluate"),
+    "11": ("Run webcam", "sign_language.inference.realtime_camera"),
+}
+
+
+def run_stage(option: str, model: str = "all") -> int:
+    module = STAGES[option][1]
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "ml") + os.pathsep + env.get("PYTHONPATH", "")
+    command = [sys.executable, "-m", module]
+    if option == "9":
+        command.extend(["--model", model])
+    print("Running:", " ".join(command), flush=True)
+    return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", choices=STAGES, help="Run one stage without the menu")
+    parser.add_argument("--model", choices=["all", "lstm", "gru", "transformer"], default="all")
+    args = parser.parse_args()
+    if args.stage:
+        return run_stage(args.stage, args.model)
+    while True:
+        print("\nISL pipeline")
+        for key, (label, _) in STAGES.items():
+            print(f"{key}. {label}")
+        print("0. Exit")
+        option = input("Select an option: ").strip()
+        if option == "0":
+            return 0
+        if option not in STAGES:
+            print("Invalid option.")
+            continue
+        model = "all"
+        if option == "9":
+            model = input("Model [all/lstm/gru/transformer]: ").strip().lower() or "all"
+            if model not in {"all", "lstm", "gru", "transformer"}:
+                print("Invalid model.")
+                continue
+        try:
+            code = run_stage(option, model)
+            if code:
+                print(f"Stage failed with exit code {code}.")
+        except KeyboardInterrupt:
+            print("\nStage interrupted.")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (EOFError, KeyboardInterrupt):
+        sys.exit(130)
+
