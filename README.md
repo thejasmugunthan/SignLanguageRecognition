@@ -29,3 +29,65 @@ python -m sign_language.preprocessing.video_preprocessor
 The splitter uses signer groups when complete signer metadata is available. Otherwise it uses stratified video-level splitting, which does not establish signer-independent evaluation.
 
 Reports and local data are ignored by Git. Video preprocessing writes float32 RGB arrays of shape 64 x 256 x 256 x 3, which requires substantial disk space.
+## Local and Colab workflow
+
+Use Python 3.11. From the repository root in the VS Code PowerShell terminal:
+
+~~~powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt pytest
+python main.py
+~~~
+
+The menu supports model inspection, dataset inspection and validation, splitting, video preprocessing, landmark extraction, feature building, normalization, training, validation, webcam inference and final testing. Use option 10 to select a model on validation data. Use option 12 after selection for the final test.
+
+For noninteractive commands:
+
+~~~powershell
+python main.py --stage 1
+python main.py --stage 3
+python main.py --stage 9 --model lstm
+python main.py --stage 9 --model lstm --resume
+python main.py --stage 10
+python main.py --stage 12
+~~~
+
+Place INCLUDE under data/raw/INCLUDE_Dataset. Run stages 2 through 8 in order before training. Heavy processing and training should run in Colab using ml/notebooks/isl_colab_workflow.ipynb. The notebook mounts Drive and sets ISL_DATA_ROOT and ISL_ARTIFACT_ROOT. Local defaults are data and artifacts. Set ISL_REBUILD=1 to force video preprocessing again. Video arrays can require substantial storage.
+
+Resume uses the latest completed epoch. Use the same data, configuration and model. Only load trusted resume checkpoints. A video split fallback cannot establish signer independence.
+
+## Export and local application
+
+In the environment containing the trained artifacts, set PYTHONPATH to the ml directory and run:
+
+~~~powershell
+$env:PYTHONPATH = (Resolve-Path ml).Path
+python -m sign_language.tools.export_model --version v1
+~~~
+
+The bundle is written to artifacts/exports/v1, or to the configured artifact root. In Colab use the same Python module with the notebook's env. Download the entire bundle directory to the local computer.
+
+In the first VS Code terminal, set the bundle path and start the API from the repository root.
+
+~~~powershell
+$env:PYTHONPATH = (Resolve-Path ml).Path
+$env:ISL_BUNDLE_DIR = (Resolve-Path artifacts/exports/v1).Path
+python -m uvicorn apps.backend.main:app --host 127.0.0.1 --port 8000
+~~~
+
+In a second terminal:
+
+~~~powershell
+cd apps/frontend
+npm ci
+npm run dev
+~~~
+
+Open http://127.0.0.1:5173 and allow camera access. The browser provides speech synthesis. The API defaults to CPU. Use ISL_INFERENCE_DEVICE to override the device. The API reports model readiness at http://127.0.0.1:8000/health.
+
+## Verification and branches
+
+Run Python tests with PYTHONPATH set to ml using python -m pytest ml/tests -q. Run npm run build in apps/frontend. Real camera accuracy, full INCLUDE training and Colab execution require separate validation with the actual dataset and exported model.
+
+The feature branches are stacked in order. feat/pipeline-cli leads to feat/local-web-app, then feat/colab-drive-workflow. Review and merge in that order. Keep datasets, checkpoints and exports outside Git.

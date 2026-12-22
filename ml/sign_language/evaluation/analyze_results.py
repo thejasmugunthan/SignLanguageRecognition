@@ -1,10 +1,11 @@
+from sign_language.config import DATA_ROOT, ARTIFACT_ROOT
 import pandas as pd
 import matplotlib.pyplot as plt
 
 from sign_language.config import PROJECT_ROOT
 
 
-REPORTS_DIR = PROJECT_ROOT / "artifacts" / "reports"
+REPORTS_DIR = ARTIFACT_ROOT / "reports"
 
 
 def main():

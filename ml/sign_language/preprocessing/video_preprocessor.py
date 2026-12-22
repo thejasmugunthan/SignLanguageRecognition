@@ -268,6 +268,26 @@ def process_video(row, split_name, index):
             f"Unsupported video format: {video_path.suffix}"
         )
 
+    video_id = f"{index:07d}_{video_path.stem}"
+    output_path = OUTPUT_DIR / split_name / f"{video_id}.npy"
+    sidecar = output_path.with_suffix(".json")
+    stat = video_path.stat()
+    fingerprint = {
+        "source": str(video_path.resolve()), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
+        "settings": [TARGET_FPS, TARGET_FRAMES, FRAME_WIDTH, FRAME_HEIGHT, MIN_FRAMES],
+        "version": 1,
+    }
+    if output_path.exists() and sidecar.exists() and os.environ.get("ISL_REBUILD") != "1":
+        try:
+            cached = json.loads(sidecar.read_text(encoding="utf-8"))
+            array = np.load(output_path, mmap_mode="r", allow_pickle=False)
+            valid = array.shape == (TARGET_FRAMES, FRAME_HEIGHT, FRAME_WIDTH, 3) and array.dtype == np.float32
+            del array
+            if valid and cached["fingerprint"] == fingerprint:
+                return cached["result"]
+        except (OSError, ValueError, KeyError):
+            pass
+
     frames, metadata = extract_frames(video_path)
 
     frames = temporal_resample(frames)
@@ -286,15 +306,14 @@ def process_video(row, split_name, index):
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    np.save(
-        output_path,
-        frames,
-        allow_pickle=False,
-    )
+    temporary = output_path.with_suffix(".tmp")
+    with temporary.open("wb") as stream:
+        np.save(stream, frames, allow_pickle=False)
+    temporary.replace(output_path)
 
     label = row["class_name"]
 
-    return {
+    result = {
         "video_id": video_id,
         "original_path": str(video_path),
         "processed_path": str(output_path),
@@ -308,6 +327,9 @@ def process_video(row, split_name, index):
         "sampled_frames": metadata["sampled_frames"],
         "error": None,
     }
+
+    sidecar.write_text(json.dumps({"fingerprint": fingerprint, "result": result}), encoding="utf-8")
+    return result
 
 
 # ============================================================

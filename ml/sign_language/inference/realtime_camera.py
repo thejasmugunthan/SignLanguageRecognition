@@ -1,3 +1,4 @@
+from sign_language.config import DATA_ROOT, ARTIFACT_ROOT
 import cv2
 import logging
 import time
@@ -7,6 +8,7 @@ from pathlib import Path
 from sign_language.config import PROJECT_ROOT
 
 from sign_language.inference.model_loader import (
+    statistics_path,
     load_best_model,
     load_label_map
 )
@@ -34,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 
 FEATURE_DIR = (
-    PROJECT_ROOT / "data" / "features" / "engineered"
+    DATA_ROOT / "features" / "engineered"
 )
 
 
@@ -74,7 +76,7 @@ def main():
 
     # Load training normalization statistics
     normalizer = FeatureNormalizer(
-        statistics_path=PROJECT_ROOT / "data" / "features" / "normalized" / "normalization_statistics.json"
+        statistics_path=statistics_path()
     )
 
     # Initialize pipeline
