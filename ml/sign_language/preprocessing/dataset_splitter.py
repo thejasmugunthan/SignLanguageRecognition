@@ -11,7 +11,7 @@ from sklearn.model_selection import (
 )
 
 from sign_language.config import (
-    PROJECT_ROOT,
+    SPLITS_DIR,
     DATASET_ROOT,
     REPORTS_DIR
 )
@@ -21,9 +21,9 @@ from sign_language.config import (
 # CONFIGURATION
 # ============================================================
 
-METADATA_FILE = REPORTS_DIR / "validated_video_metadata.csv"
+METADATA_FILE = REPORTS_DIR / "unique_valid_videos.csv"
 
-OUTPUT_DIR = PROJECT_ROOT / "data" / "splits"
+OUTPUT_DIR = SPLITS_DIR
 
 OUTPUT_DIR.mkdir(
     parents=True,

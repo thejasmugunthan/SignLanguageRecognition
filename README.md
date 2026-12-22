@@ -1,27 +1,32 @@
 # Sign Language Project
 
-Sign language video processing, model training, and inference.
+A sign language video processing and model development project.
 
-## Project layout
+## Layout
 
-- `apps/backend/` and `apps/frontend/` contain the applications.
-- `ml/configs/` contains machine learning configuration files.
-- `ml/notebooks/` contains analysis and training notebooks.
-- `ml/src/sign_language/` contains the Python package, organized into data, preprocessing, features, models, training, evaluation, inference, and utilities.
-- `ml/tests/` contains machine learning tests.
-- `data/` contains local datasets and intermediate data.
-- `artifacts/` contains generated reports and model outputs.
-- `docs/` and `scripts/` contain documentation and helper scripts.
+- apps/backend and apps/frontend contain the applications.
+- ml/sign_language contains the Python package.
+- ml/notebooks and ml/tests contain notebooks and tests.
+- ml/configs contains machine learning configuration files.
+- data/splits contains split manifests. data/processed contains preprocessed arrays.
+- artifacts/reports contains validation and preprocessing reports.
+- docs and scripts contain documentation and helper scripts.
 
-## Running the machine learning package
+## Run the pipeline
 
-Activate the virtual environment and install dependencies with `pip install -r requirements.txt`.
+Activate the virtual environment and install dependencies from requirements.txt.
+From the project root in PowerShell, run
 
-From the project root, set `PYTHONPATH` to `ml/src` before running modules. In PowerShell:
-
-```powershell
-$env:PYTHONPATH = (Resolve-Path ml/src).Path
+~~~powershell
+$env:PYTHONPATH = (Resolve-Path ml).Path
+# Set this if the default dataset location differs.
+$env:SIGN_LANGUAGE_DATASET_ROOT = "C:\path\to\INCLUDE_Dataset"
 python -m sign_language.data.inspect_dataset
-```
+python -m sign_language.preprocessing.dataset_validator
+python -m sign_language.preprocessing.dataset_splitter
+python -m sign_language.preprocessing.video_preprocessor
+~~~
 
-Update `DATASET_ROOT` in `ml/src/sign_language/config.py` to point to your dataset.
+The splitter uses signer groups when complete signer metadata is available. Otherwise it uses stratified video-level splitting, which does not establish signer-independent evaluation.
+
+Reports and local data are ignored by Git. Video preprocessing writes float32 RGB arrays of shape 64 x 256 x 256 x 3, which requires substantial disk space.
