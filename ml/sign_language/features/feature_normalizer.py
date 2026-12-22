@@ -11,6 +11,7 @@ Applies the same statistics to:
 Detection masks are never normalized.
 Missing landmarks remain zero.
 """
+from sign_language.config import DATA_ROOT, ARTIFACT_ROOT
 
 import json
 import logging
@@ -26,15 +27,13 @@ from sign_language.config import PROJECT_ROOT
 # --------------------------------------------------
 
 INPUT_DIR = (
-    PROJECT_ROOT
-    / "data"
+    DATA_ROOT
     / "features"
     / "engineered"
 )
 
 OUTPUT_DIR = (
-    PROJECT_ROOT
-    / "data"
+    DATA_ROOT
     / "features"
     / "normalized"
 )

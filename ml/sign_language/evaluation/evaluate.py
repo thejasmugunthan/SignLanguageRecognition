@@ -1,3 +1,4 @@
+from sign_language.config import DATA_ROOT, ARTIFACT_ROOT
 import json
 import logging
 from pathlib import Path
@@ -26,11 +27,11 @@ from sign_language.models.model_factory import create_model
 # CONFIGURATION
 # ============================================================
 
-CHECKPOINT_DIR = PROJECT_ROOT / "artifacts" / "checkpoints"
-REPORTS_DIR = PROJECT_ROOT / "artifacts" / "reports"
+CHECKPOINT_DIR = ARTIFACT_ROOT / "checkpoints"
+REPORTS_DIR = ARTIFACT_ROOT / "reports"
 
-FEATURE_DIR = PROJECT_ROOT / "data" / "features" / "engineered"
-NORMALIZED_DIR = PROJECT_ROOT / "data" / "features" / "normalized"
+FEATURE_DIR = DATA_ROOT / "features" / "engineered"
+NORMALIZED_DIR = DATA_ROOT / "features" / "normalized"
 
 BATCH_SIZE = 32
 
@@ -404,6 +405,10 @@ def evaluate_model(model_name, dataloader, label_map, split_name):
 # ============================================================
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="Compare models on validation and optionally test the winner")
+    parser.add_argument("--validation-only", action="store_true")
+    args = parser.parse_args()
 
     logger.info("Starting Phase 7 evaluation")
     logger.info("Device: %s", DEVICE)
@@ -484,6 +489,9 @@ def main():
             file,
             indent=4
         )
+
+    if args.validation_only:
+        return
 
     # --------------------------------------------------------
     # 3. Evaluate selected model on test data

@@ -18,6 +18,7 @@ Output:
         feature_manifest.csv
         feature_summary.json
 """
+from sign_language.config import DATA_ROOT, ARTIFACT_ROOT
 
 import json
 import logging
@@ -33,11 +34,11 @@ from sign_language.config import PROJECT_ROOT
 # Configuration
 # --------------------------------------------------
 
-INPUT_DIR = PROJECT_ROOT / "data" / "features"
+INPUT_DIR = DATA_ROOT / "features"
 
-OUTPUT_DIR = PROJECT_ROOT / "data" / "features" / "engineered"
+OUTPUT_DIR = DATA_ROOT / "features" / "engineered"
 
-REPORTS_DIR = PROJECT_ROOT / "artifacts" / "reports"
+REPORTS_DIR = ARTIFACT_ROOT / "reports"
 
 SPLITS = ["train", "validation", "test"]
 

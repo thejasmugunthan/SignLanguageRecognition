@@ -1,3 +1,4 @@
+from sign_language.config import DATA_ROOT, ARTIFACT_ROOT
 import json
 import logging
 
@@ -23,7 +24,7 @@ from sign_language.config import (
 
 INPUT_REPORT = REPORTS_DIR / "preprocessing_report.csv"
 
-OUTPUT_DIR = PROJECT_ROOT / "data" / "features"
+OUTPUT_DIR = DATA_ROOT / "features"
 
 SPLITS = [
     "train",

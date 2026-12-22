@@ -10,9 +10,9 @@ import numpy as np
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
-from sign_language.config import PROJECT_ROOT
+from sign_language.config import DATA_ROOT
 from sign_language.inference.feature_processor import FeatureProcessor, FeatureNormalizer
-from sign_language.inference.model_loader import load_best_model, load_label_map
+from sign_language.inference.model_loader import load_best_model, load_label_map, statistics_path
 from sign_language.inference.prediction_engine import PredictionEngine
 from sign_language.inference.prediction_smoother import PredictionSmoother
 
@@ -29,7 +29,7 @@ async def lifespan(app):
     try:
         model, _, device = load_best_model()
         normalizer = FeatureNormalizer(
-            PROJECT_ROOT / "data/features/normalized/normalization_statistics.json"
+            statistics_path()
         )
         app.state.engine = PredictionEngine(model, load_label_map(), device, normalizer)
     except Exception as exc:

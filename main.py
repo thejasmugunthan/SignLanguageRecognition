@@ -18,18 +18,23 @@ STAGES = {
     "7": ("Build features", "sign_language.features.feature_builder"),
     "8": ("Normalize features", "sign_language.features.feature_normalizer"),
     "9": ("Train models", "sign_language.training.train"),
-    "10": ("Evaluate models", "sign_language.evaluation.evaluate"),
+    "10": ("Validate and select models", "sign_language.evaluation.evaluate"),
     "11": ("Run webcam", "sign_language.inference.realtime_camera"),
+    "12": ("Evaluate selected model on test set", "sign_language.evaluation.evaluate"),
 }
 
 
-def run_stage(option: str, model: str = "all") -> int:
+def run_stage(option: str, model: str = "all", resume: bool = False) -> int:
     module = STAGES[option][1]
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "ml") + os.pathsep + env.get("PYTHONPATH", "")
     command = [sys.executable, "-m", module]
+    if option == "10":
+        command.append("--validation-only")
     if option == "9":
         command.extend(["--model", model])
+        if resume:
+            command.append("--resume")
     print("Running:", " ".join(command), flush=True)
     return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
 
@@ -38,9 +43,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--stage", choices=STAGES, help="Run one stage without the menu")
     parser.add_argument("--model", choices=["all", "lstm", "gru", "transformer"], default="all")
+    parser.add_argument("--resume", action="store_true", help="Resume training from trusted latest checkpoints")
     args = parser.parse_args()
     if args.stage:
-        return run_stage(args.stage, args.model)
+        return run_stage(args.stage, args.model, args.resume)
     while True:
         print("\nISL pipeline")
         for key, (label, _) in STAGES.items():
@@ -58,8 +64,9 @@ def main() -> int:
             if model not in {"all", "lstm", "gru", "transformer"}:
                 print("Invalid model.")
                 continue
+        resume = option == "9" and input("Resume latest checkpoint? [y/N]: ").strip().lower() == "y"
         try:
-            code = run_stage(option, model)
+            code = run_stage(option, model, resume)
             if code:
                 print(f"Stage failed with exit code {code}.")
         except KeyboardInterrupt:
