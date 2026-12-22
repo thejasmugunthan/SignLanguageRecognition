@@ -14,13 +14,12 @@ A sign language video processing and model development project.
 
 ## Run the pipeline
 
-Activate the virtual environment and install dependencies from requirements.txt.
+Place the original dataset in data/raw/INCLUDE_Dataset. Activate the virtual environment and install dependencies from requirements.txt.
 From the project root in PowerShell, run
 
 ~~~powershell
 $env:PYTHONPATH = (Resolve-Path ml).Path
-# Set this if the default dataset location differs.
-$env:SIGN_LANGUAGE_DATASET_ROOT = "C:\path\to\INCLUDE_Dataset"
+
 python -m sign_language.data.inspect_dataset
 python -m sign_language.preprocessing.dataset_validator
 python -m sign_language.preprocessing.dataset_splitter
