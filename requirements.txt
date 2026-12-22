@@ -1,0 +1,12 @@
+# Add project dependencies here.
+
+opencv-python
+numpy
+pandas
+tqdm
+matplotlib
+seaborn
+scikit-learn
+mediapipe
+python-dotenv
+
