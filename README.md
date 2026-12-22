@@ -91,3 +91,13 @@ Open http://127.0.0.1:5173 and allow camera access. The browser provides speech 
 Run Python tests with PYTHONPATH set to ml using python -m pytest ml/tests -q. Run npm run build in apps/frontend. Real camera accuracy, full INCLUDE training and Colab execution require separate validation with the actual dataset and exported model.
 
 The feature branches are stacked in order. feat/pipeline-cli leads to feat/local-web-app, then feat/colab-drive-workflow. Review and merge in that order. Keep datasets, checkpoints and exports outside Git.
+
+## Automatic workflow
+
+Run `python main.py` and select **13**, or run `python main.py --workflow auto`.
+
+On a local computer, option 13 inspects models and starts FastAPI and React. Install the Python dependencies, run `npm ci` in apps/frontend, and set ISL_BUNDLE_DIR to an exported model bundle first. Open http://127.0.0.1:5173 and allow camera access. Press Ctrl+C in the terminal to stop both servers.
+
+In Google Colab, open ml/notebooks/isl_colab_workflow.ipynb and run the setup cells. Mount Drive and place INCLUDE under the displayed data/raw/INCLUDE_Dataset path. The automatic cell runs inspection, validation, splitting, preprocessing, feature extraction, training and validation. It stops on a failed stage. Final test evaluation remains option 12.
+
+Use `--model lstm` to train one model or `--resume` to resume trusted checkpoints. The Colab workflow can overwrite generated features and training outputs. Use a separate ISL_ARTIFACT_ROOT and data directory for independent experiments.
