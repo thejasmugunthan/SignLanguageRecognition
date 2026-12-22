@@ -20,3 +20,7 @@ __pycache__/
 Thumbs.db
 .idea/
 .vscode/
+
+node_modules/
+dist/
+*.tsbuildinfo
