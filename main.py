@@ -41,12 +41,15 @@ def run_stage(option: str, model: str = "all", resume: bool = False) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workflow", choices=["auto"], help="Detect local or Colab and run the matching workflow")
+    parser.add_argument("--workflow", choices=["auto", "app"], help="Run automatic ML training or start the local web app")
     parser.add_argument("--stage", choices=STAGES, help="Run one stage without the menu")
     parser.add_argument("--model", choices=["all", "lstm", "gru", "transformer"], default="all")
     parser.add_argument("--resume", action="store_true", help="Resume training from trusted latest checkpoints")
     args = parser.parse_args()
-    if args.workflow:
+    if args.workflow == "app":
+        from workflows import local_workflow
+        return local_workflow(run_stage)
+    if args.workflow == "auto":
         from workflows import automatic_workflow
         return automatic_workflow(run_stage, args.model, args.resume)
     if args.stage:
@@ -55,15 +58,22 @@ def main() -> int:
         print("\nISL pipeline")
         for key, (label, _) in STAGES.items():
             print(f"{key}. {label}")
-        print("13. Automatic workflow (local or Colab)")
+        print("13. Automatic ML training and evaluation")
+        print("14. Start local web application")
         print("0. Exit")
         option = input("Select an option: ").strip()
         if option == "0":
             return 0
-        if option == "13":
-            from workflows import automatic_workflow
+        if option in {"13", "14"}:
+            from workflows import automatic_workflow, local_workflow
             try:
-                automatic_workflow(run_stage)
+                if option == "13":
+                    print("Automatic workflow uses all models by default. This can take a long time.")
+                    code = automatic_workflow(run_stage)
+                else:
+                    code = local_workflow(run_stage)
+                if code:
+                    print(f"Workflow stopped with exit code {code}.")
             except KeyboardInterrupt:
                 print("\nWorkflow interrupted.")
             continue

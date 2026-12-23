@@ -94,13 +94,15 @@ The feature branches are stacked in order. feat/pipeline-cli leads to feat/local
 
 ## Automatic workflow
 
-Run `python main.py` and select **13**, or run `python main.py --workflow auto`.
+Select **13** in `python main.py` to run local model inspection, dataset inspection, validation, splitting, video preprocessing, landmark extraction, feature building, normalization, training, validation and final test evaluation. It stops on the first failed stage. The menu trains all three models by default.
 
-On a local computer, option 13 inspects models and starts FastAPI and React. Install the Python dependencies, run `npm ci` in apps/frontend, and set ISL_BUNDLE_DIR to an exported model bundle first. Open http://127.0.0.1:5173 and allow camera access. Press Ctrl+C in the terminal to stop both servers.
+Set `ISL_DATASET_ROOT` to the extracted local INCLUDE folder before starting. The default is `data/raw/INCLUDE_Dataset`. Local processing may take substantial time and disk space.
 
-In Google Colab, open ml/notebooks/isl_colab_workflow.ipynb and run the setup cells. Mount Drive and place INCLUDE under the displayed data/raw/INCLUDE_Dataset path. The automatic cell runs inspection, validation, splitting, preprocessing, feature extraction, training and validation. It stops on a failed stage. Final test evaluation remains option 12.
+To train one model, run `python main.py --workflow auto --model lstm`. Other values are `gru`, `transformer` and `all`. Use `--resume` only with your own trusted checkpoints and unchanged data. Generated features and reports may be overwritten. Use separate data and artifact roots for independent experiments. Final test evaluation should be reserved for the selected model.
 
-Use `--model lstm` to train one model or `--resume` to resume trusted checkpoints. The Colab workflow can overwrite generated features and training outputs. Use a separate ISL_ARTIFACT_ROOT and data directory for independent experiments.
+Select **14** or run `python main.py --workflow app` to start FastAPI and React after exporting a trained model and installing frontend dependencies.
+
+In Colab, `--workflow auto` runs the ML stages through validation. Final test evaluation remains option 12 there.
 
 ## Complete Colab notebook
 

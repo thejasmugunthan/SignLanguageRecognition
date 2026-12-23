@@ -45,6 +45,31 @@ def colab_workflow(run_stage, model="all", resume=False):
     return 0
 
 
+def local_training_workflow(run_stage, model="all", resume=False):
+    """Run the complete ML pipeline on this computer."""
+    data = Path(os.environ.get("ISL_DATA_ROOT", ROOT / "data")).expanduser().resolve()
+    dataset = Path(os.environ.get("ISL_DATASET_ROOT", data / "raw/INCLUDE_Dataset")).expanduser().resolve()
+    if not dataset.is_dir():
+        print(f"Dataset folder not found: {dataset}")
+        print("Set ISL_DATASET_ROOT to the local folder containing your INCLUDE videos.")
+        return 1
+    extensions = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".mpeg", ".mpg"}
+    if not any(path.suffix.lower() in extensions for path in dataset.rglob("*") if path.is_file()):
+        print(f"No videos found under {dataset}. Extract the dataset first.")
+        return 1
+    os.environ["ISL_DATA_ROOT"] = str(data)
+    os.environ["ISL_DATASET_ROOT"] = str(dataset)
+    print(f"Local training: dataset={dataset}, model={model}", flush=True)
+    print("Running inspection, validation, splitting, preprocessing, features, training and evaluation.", flush=True)
+    for stage in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12"):
+        code = run_stage(stage, model, resume if stage == "9" else False)
+        if code:
+            print(f"Stopped at stage {stage} (exit {code}).")
+            return code
+    print("Training and evaluation completed.")
+    return 0
+
+
 def local_workflow(run_stage):
     frontend = ROOT / "apps/frontend"
     vite = frontend / "node_modules/vite/bin/vite.js"
@@ -104,4 +129,4 @@ def automatic_workflow(run_stage, model="all", resume=False):
         print("Detected Google Colab.")
         return colab_workflow(run_stage, model, resume)
     print("Detected local environment.")
-    return local_workflow(run_stage)
+    return local_training_workflow(run_stage, model, resume)
