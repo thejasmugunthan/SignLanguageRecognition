@@ -28,8 +28,9 @@ def colab_workflow(run_stage, model="all", resume=False):
         return 1
     base = drive / "SignLanguageRecognition"
     data = Path(os.environ.get("ISL_DATA_ROOT", base / "data"))
-    if not (data / "raw/INCLUDE_Dataset").is_dir():
-        print(f"Place INCLUDE videos in {data / 'raw/INCLUDE_Dataset'} first.")
+    dataset = Path(os.environ.get("ISL_DATASET_ROOT", data / "raw/INCLUDE_Dataset"))
+    if not dataset.is_dir():
+        print(f"Dataset folder not found: {dataset}")
         return 1
     os.environ["ISL_DATA_ROOT"] = str(data)
     os.environ.setdefault("ISL_ARTIFACT_ROOT", str(base / "artifacts"))
