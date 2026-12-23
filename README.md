@@ -101,3 +101,11 @@ On a local computer, option 13 inspects models and starts FastAPI and React. Ins
 In Google Colab, open ml/notebooks/isl_colab_workflow.ipynb and run the setup cells. Mount Drive and place INCLUDE under the displayed data/raw/INCLUDE_Dataset path. The automatic cell runs inspection, validation, splitting, preprocessing, feature extraction, training and validation. It stops on a failed stage. Final test evaluation remains option 12.
 
 Use `--model lstm` to train one model or `--resume` to resume trusted checkpoints. The Colab workflow can overwrite generated features and training outputs. Use a separate ISL_ARTIFACT_ROOT and data directory for independent experiments.
+
+## Complete Colab notebook
+
+Open [isl_complete_colab.ipynb](ml/notebooks/isl_complete_colab.ipynb) in Google Colab. Select a GPU runtime, upload INCLUDE to MyDrive/SignLanguageRecognition/data/raw/INCLUDE_Dataset, and run cells in order.
+
+The notebook creates a Python 3.11 environment, installs CUDA-enabled PyTorch and project dependencies, checks imports and GPU access, runs the pipeline, and exports the selected model. Set the model and run name in the training cell. Outputs are stored under MyDrive/SignLanguageRecognition/artifacts/runs/<run_name>.
+
+Run setup once per Colab runtime. Full training requires a connected hosted GPU runtime and the actual dataset.
