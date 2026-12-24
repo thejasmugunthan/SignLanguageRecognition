@@ -1,0 +1,8 @@
+opencv-contrib-python==4.11.0.86
+numpy>=1.26,<2
+pandas>=2.2,<3
+mediapipe==0.10.21
+scikit-learn
+tqdm
+matplotlib
+seaborn

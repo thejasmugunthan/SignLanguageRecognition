@@ -1,6 +1,7 @@
-from sign_language.config import DATA_ROOT, ARTIFACT_ROOT
+from sign_language.config import DATA_ROOT, ARTIFACT_ROOT, load_settings
 import json
 import logging
+import os
 from pathlib import Path
 
 import numpy as np
@@ -138,11 +139,14 @@ def load_model(model_name, input_dim, num_classes):
         map_location=DEVICE,
         weights_only=False
     )
+    if os.environ.get("ISL_RUN_SIGNATURE") and checkpoint.get("run_signature") != os.environ["ISL_RUN_SIGNATURE"]:
+        raise ValueError(f"Checkpoint for {model_name} belongs to a different run")
 
     model = create_model(
         model_name=model_name,
         input_size=input_dim,
-        num_classes=num_classes
+        num_classes=num_classes,
+        architecture=checkpoint.get("architecture")
     )
 
     # Supports either a raw state_dict or a checkpoint dictionary.
@@ -222,8 +226,26 @@ def calculate_metrics(y_true, y_pred):
         "accuracy": float(accuracy),
         "macro_precision": float(precision),
         "macro_recall": float(recall),
-        "macro_f1": float(f1)
+        "macro_f1": float(f1),
+        "weighted_f1": float(precision_recall_fscore_support(
+            y_true, y_pred, average="weighted", zero_division=0)[2])
     }
+
+
+def save_training_curves(model_name):
+    history = REPORTS_DIR / f"{model_name}_training_history.csv"
+    if not history.exists():
+        return
+    data = pd.read_csv(history)
+    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
+    for ax, metric in zip(axes, ("loss", "accuracy")):
+        ax.plot(data["epoch"], data[f"train_{metric}"], label="Train")
+        ax.plot(data["epoch"], data[f"validation_{metric}"], label="Validation")
+        ax.set(xlabel="Epoch", ylabel=metric)
+        ax.legend()
+    fig.tight_layout()
+    fig.savefig(REPORTS_DIR / f"{model_name}_training_curves.png")
+    plt.close(fig)
 
 
 # ============================================================
@@ -407,13 +429,20 @@ def evaluate_model(model_name, dataloader, label_map, split_name):
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="Compare models on validation and optionally test the winner")
-    parser.add_argument("--validation-only", action="store_true")
+    parser.add_argument("--validation-only", action="store_true", help="Compare on validation (default)")
+    parser.add_argument("--final-test", action="store_true", help="Evaluate the previously selected model on test")
+    parser.add_argument("--model", choices=["all", *MODEL_NAMES], default="all")
     args = parser.parse_args()
 
     logger.info("Starting Phase 7 evaluation")
     logger.info("Device: %s", DEVICE)
 
     label_map = load_label_map()
+    if args.final_test:
+        selection = json.loads((REPORTS_DIR / "best_model.json").read_text(encoding="utf-8"))
+        metrics = evaluate_model(selection["best_model"], load_test_dataset(), label_map, "test")
+        pd.DataFrame([metrics]).to_csv(REPORTS_DIR / "final_test_results.csv", index=False)
+        return
 
     validation_loader = load_validation_dataset()
 
@@ -423,7 +452,8 @@ def main():
     # 1. Evaluate all models on validation data
     # --------------------------------------------------------
 
-    for model_name in MODEL_NAMES:
+    models = MODEL_NAMES if args.model == "all" else [args.model]
+    for model_name in models:
 
         try:
 
@@ -435,20 +465,22 @@ def main():
             )
 
             validation_results.append(metrics)
+            save_training_curves(model_name)
 
         except FileNotFoundError as error:
 
             logger.warning("%s", error)
 
-    if not validation_results:
+    if len(validation_results) != len(models):
         raise RuntimeError(
-            "No models were evaluated. Check your checkpoints."
+            "All model checkpoints are required for comparison. Check your checkpoints."
         )
 
     validation_df = pd.DataFrame(validation_results)
 
+    metric = load_settings()["evaluation"]["selection_metric"]
     validation_df = validation_df.sort_values(
-        by="macro_f1",
+        by=metric,
         ascending=False
     )
 
@@ -481,7 +513,10 @@ def main():
         json.dump(
             {
                 "best_model": best_model,
-                "selection_metric": "validation_macro_f1",
+                "selection_metric": "validation_" + metric,
+                "selection_value": float(validation_df.iloc[0][metric]),
+                "metrics": {key: float(value) for key, value in validation_df.iloc[0].items()
+                            if key != "model"},
                 "validation_macro_f1": float(
                     validation_df.iloc[0]["macro_f1"]
                 )
@@ -490,36 +525,7 @@ def main():
             indent=4
         )
 
-    if args.validation_only:
-        return
-
-    # --------------------------------------------------------
-    # 3. Evaluate selected model on test data
-    # --------------------------------------------------------
-
-    logger.info(
-        "Evaluating selected model on final test dataset"
-    )
-
-    test_loader = load_test_dataset()
-
-    test_metrics = evaluate_model(
-        best_model,
-        test_loader,
-        label_map,
-        "test"
-    )
-
-    test_path = (
-        REPORTS_DIR / "final_test_results.csv"
-    )
-
-    pd.DataFrame([test_metrics]).to_csv(
-        test_path,
-        index=False
-    )
-
-    logger.info("Phase 7 evaluation completed")
+    logger.info("Validation comparison completed")
 
 
 if __name__ == "__main__":

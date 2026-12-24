@@ -80,9 +80,14 @@ def main():
     )
 
     # Initialize pipeline
+    import json
+    import os
+    bundle = os.environ.get("ISL_BUNDLE_DIR")
+    inference_config = json.loads((Path(bundle) / "inference_config.json").read_text()) if bundle and (Path(bundle) / "inference_config.json").exists() else None
     processor = FeatureProcessor(
-        sequence_length=64,
-        feature_dim=1633
+        sequence_length=inference_config["preprocessing"]["frames"] if inference_config else None,
+        feature_dim=1633,
+        mediapipe_settings=inference_config["mediapipe"] if inference_config else None
     )
 
     engine = PredictionEngine(

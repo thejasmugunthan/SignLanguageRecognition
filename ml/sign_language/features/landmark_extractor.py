@@ -13,6 +13,8 @@ import pandas as pd
 
 from tqdm.auto import tqdm
 
+from sign_language.config import load_settings
+from sign_language.utils.persistence import fingerprint
 from sign_language.config import (
     DATA_ROOT,
     REPORTS_DIR,
@@ -33,14 +35,14 @@ SPLITS = [
     "test",
 ]
 
-MODEL_COMPLEXITY = 1
-
-MIN_DETECTION_CONFIDENCE = 0.5
-MIN_TRACKING_CONFIDENCE = 0.5
-
-EXPECTED_FRAMES = 64
-EXPECTED_HEIGHT = 256
-EXPECTED_WIDTH = 256
+_settings = load_settings()
+_mp = _settings["mediapipe"]
+MODEL_COMPLEXITY = _mp["model_complexity"]
+MIN_DETECTION_CONFIDENCE = _mp["detection_confidence"]
+MIN_TRACKING_CONFIDENCE = _mp["tracking_confidence"]
+EXPECTED_FRAMES = _settings["preprocessing"]["frames"]
+EXPECTED_HEIGHT = _settings["preprocessing"]["height"]
+EXPECTED_WIDTH = _settings["preprocessing"]["width"]
 
 HAND_LANDMARKS = 21
 POSE_LANDMARKS = 33
@@ -170,6 +172,9 @@ def load_video_array(video_path):
             f"Invalid shape: {frames.shape}; "
             f"expected {expected_shape}"
         )
+
+    if frames.dtype == np.uint8:
+        return frames
 
     if not np.isfinite(frames).all():
         raise ValueError(
@@ -426,6 +431,7 @@ def is_valid_existing_output(
     output_path,
     video_id,
     label,
+    source_fingerprint=None,
 ):
 
     if not output_path.exists():
@@ -458,14 +464,14 @@ def is_valid_existing_output(
                 return False
 
             expected_shapes = {
-                "left_hand": (64, 21, 3),
-                "right_hand": (64, 21, 3),
-                "pose": (64, 33, 3),
-                "face": (64, 468, 3),
-                "left_hand_mask": (64,),
-                "right_hand_mask": (64,),
-                "pose_mask": (64,),
-                "face_mask": (64,),
+                "left_hand": (EXPECTED_FRAMES, 21, 3),
+                "right_hand": (EXPECTED_FRAMES, 21, 3),
+                "pose": (EXPECTED_FRAMES, 33, 3),
+                "face": (EXPECTED_FRAMES, 468, 3),
+                "left_hand_mask": (EXPECTED_FRAMES,),
+                "right_hand_mask": (EXPECTED_FRAMES,),
+                "pose_mask": (EXPECTED_FRAMES,),
+                "face_mask": (EXPECTED_FRAMES,),
             }
 
             for key, expected_shape in expected_shapes.items():
@@ -481,6 +487,10 @@ def is_valid_existing_output(
 
             if str(data["label"].item()) != label:
                 return False
+
+            if source_fingerprint is not None:
+                if "source_fingerprint" not in data.files or str(data["source_fingerprint"].item()) != source_fingerprint:
+                    return False
 
             # Legacy files made with refined landmarks can have an empty face mask.
             if "extractor_version" not in data.files and not np.any(data["face_mask"]):
@@ -507,6 +517,7 @@ def save_features(
     video_id,
     split,
     label,
+    source_fingerprint="",
 ):
 
     output_path = get_output_path(
@@ -556,6 +567,7 @@ def save_features(
             video_id=np.asarray(video_id),
 
             extractor_version=np.asarray(EXTRACTOR_VERSION),
+            source_fingerprint=np.asarray(source_fingerprint),
 
         )
 
@@ -620,13 +632,17 @@ def process_video(row):
         split,
     )
 
+    stat = video_path.stat()
+    source_fingerprint = fingerprint([stat.st_size, stat.st_mtime_ns, _settings["mediapipe"],
+                                      _settings["preprocessing"], EXTRACTOR_VERSION])
     # Skip already completed and valid outputs.
 
     if is_valid_existing_output(
         output_path,
         video_id,
         label,
-    ):
+        source_fingerprint,
+    ) and os.environ.get("ISL_REBUILD") != "1":
 
         return {
 
@@ -654,6 +670,7 @@ def process_video(row):
         video_id,
         split,
         label,
+        source_fingerprint,
     )
 
     return {
@@ -810,7 +827,7 @@ def process_dataset(
     logger.info("Failed: %d", failed)
     logger.info("=" * 60)
 
-    return list(previous_results.values())
+    return results
 
 
 # ============================================================

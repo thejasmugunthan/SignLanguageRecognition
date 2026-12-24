@@ -1,4 +1,9 @@
-from sign_language.config import DATA_ROOT, ARTIFACT_ROOT
+import os
+import time
+import shutil
+import pickle
+from sign_language.config import DATA_ROOT, ARTIFACT_ROOT, load_settings
+from sign_language.utils.persistence import atomic_write, fingerprint
 import json
 import random
 import logging
@@ -55,17 +60,14 @@ MODELS = [
     "transformer"
 ]
 
-BATCH_SIZE = 32
-
-EPOCHS = 50
-
-LEARNING_RATE = 0.0005
-
-WEIGHT_DECAY = 0.0001
-
-PATIENCE = 8
-
-RANDOM_SEED = 42
+SETTINGS = load_settings()
+TRAIN = SETTINGS["training"]
+BATCH_SIZE = TRAIN["batch_size"]
+EPOCHS = TRAIN["epochs"]
+LEARNING_RATE = TRAIN["learning_rate"]
+WEIGHT_DECAY = TRAIN["weight_decay"]
+PATIENCE = TRAIN["patience"]
+RANDOM_SEED = TRAIN["seed"]
 
 
 # --------------------------------------------------
@@ -161,7 +163,8 @@ def train_one_epoch(
     model,
     loader,
     criterion,
-    optimizer
+    optimizer,
+    scaler=None
 ):
 
     model.train()
@@ -186,21 +189,19 @@ def train_one_epoch(
 
         optimizer.zero_grad(set_to_none=True)
 
-        outputs = model(features)
-
-        loss = criterion(
-            outputs,
-            labels
-        )
-
-        loss.backward()
-
-        torch.nn.utils.clip_grad_norm_(
-            model.parameters(),
-            max_norm=1.0
-        )
-
-        optimizer.step()
+        with torch.autocast(device_type=DEVICE.type, enabled=scaler is not None and scaler.is_enabled()):
+            outputs = model(features)
+            loss = criterion(outputs, labels)
+        if scaler is not None and scaler.is_enabled():
+            scaler.scale(loss).backward()
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            scaler.step(optimizer)
+            scaler.update()
+        else:
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+            optimizer.step()
 
         batch_size = labels.size(0)
 
@@ -289,7 +290,8 @@ def train_model(
     input_size,
     num_classes,
     label_map,
-    resume=False
+    resume=False,
+    dataset_signature=None
 ):
 
     logger.info(
@@ -303,6 +305,10 @@ def train_model(
         num_classes=num_classes
     ).to(DEVICE)
 
+    architecture = SETTINGS["models"][model_name]
+    signature = fingerprint([model_name, architecture, input_size, label_map,
+                             os.environ.get("ISL_RUN_SIGNATURE"), dataset_signature, LEARNING_RATE, WEIGHT_DECAY])
+    scaler = torch.amp.GradScaler("cuda", enabled=DEVICE.type == "cuda" and TRAIN["mixed_precision"])
     criterion = nn.CrossEntropyLoss()
 
     optimizer = AdamW(
@@ -319,6 +325,7 @@ def train_model(
     )
 
     best_val_loss = float("inf")
+    best_snapshot = None
 
     epochs_without_improvement = 0
 
@@ -330,7 +337,26 @@ def train_model(
     )
 
     latest_path = CHECKPOINT_DIR / f"{model_name}_latest.pth"
+    previous_path = CHECKPOINT_DIR / f"{model_name}_previous.pth"
     start_epoch = 1
+    if resume == "best":
+        latest_path = CHECKPOINT_DIR / f"{model_name}_best_training.pth"
+        resume = True
+    if resume == "available":
+        resume = latest_path.exists()
+        if resume:
+            try:
+                candidate = torch.load(latest_path, map_location="cpu", weights_only=False)
+            except (OSError, RuntimeError, EOFError, ValueError, pickle.UnpicklingError):
+                if not previous_path.exists():
+                    raise
+                logger.warning("Latest checkpoint is invalid. Trying previous checkpoint.")
+                latest_path = previous_path
+                candidate = torch.load(latest_path, map_location="cpu", weights_only=False)
+            if candidate.get("signature") != signature:
+                logger.warning("Starting %s with a new configuration", model_name)
+                resume = False
+            del candidate
     if resume:
         if not latest_path.exists():
             raise FileNotFoundError(f"Resume checkpoint missing: {latest_path}")
@@ -338,21 +364,50 @@ def train_model(
         state = torch.load(latest_path, map_location="cpu", weights_only=False)
         if (state["model_name"], state["input_size"], state["label_map"]) != (model_name, input_size, label_map):
             raise ValueError("Resume checkpoint does not match the current model or labels")
+        if state.get("signature") != signature:
+            raise ValueError("Checkpoint configuration or dataset signature mismatch")
         model.load_state_dict(state["model_state_dict"])
+        if state.get("scaler_state_dict"):
+            scaler.load_state_dict(state["scaler_state_dict"])
         optimizer.load_state_dict(state["optimizer_state_dict"])
         scheduler.load_state_dict(state["scheduler_state_dict"])
         best_val_loss = state["best_val_loss"]
         epochs_without_improvement = state["epochs_without_improvement"]
         history = state["history"]
+        best_snapshot = state.get("best_snapshot")
         start_epoch = state["epoch"] + 1
         random.setstate(state["random_state"])
         np.random.set_state(state["numpy_state"])
         torch.set_rng_state(state["torch_state"])
         if torch.cuda.is_available() and state["cuda_states"]:
             torch.cuda.set_rng_state_all(state["cuda_states"])
+        if best_snapshot is not None:
+            # Restore the best weights from this exact recovery point.
+            atomic_write(checkpoint_path, lambda stream: torch.save(best_snapshot, stream))
+        try:
+            saved_best = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+            best_valid = saved_best.get("signature") == signature and "model_state_dict" in saved_best
+        except (OSError, RuntimeError, EOFError, ValueError, pickle.UnpicklingError):
+            best_valid = False
+        if not best_valid:
+            best_training = CHECKPOINT_DIR / f"{model_name}_best_training.pth"
+            recovered = torch.load(best_training, map_location="cpu", weights_only=False)
+            if recovered.get("signature") != signature:
+                raise ValueError("Best training checkpoint has an incompatible signature")
+            best_state = {"model_name": model_name, "model_state_dict": recovered["model_state_dict"],
+                          "input_size": input_size, "num_classes": num_classes, "label_map": label_map,
+                          "epoch": recovered["epoch"], "validation_loss": recovered["best_val_loss"],
+                          "validation_accuracy": recovered["history"][-1]["validation_accuracy"],
+                          "architecture": architecture, "signature": signature,
+                          "run_signature": os.environ.get("ISL_RUN_SIGNATURE"),
+                          "dataset_fingerprint": os.environ.get("ISL_DATASET_FINGERPRINT"),
+                          "training_config": TRAIN}
+            atomic_write(checkpoint_path, lambda stream: torch.save(best_state, stream))
         logger.info("Resuming %s at epoch %s", model_name, start_epoch)
 
     for epoch in range(start_epoch, EPOCHS + 1):
+        if epochs_without_improvement >= PATIENCE:
+            break
 
         logger.info(
             "%s | Epoch %s/%s",
@@ -361,11 +416,13 @@ def train_model(
             EPOCHS
         )
 
+        epoch_started = time.monotonic()
         train_loss, train_accuracy = train_one_epoch(
             model,
             train_loader,
             criterion,
-            optimizer
+            optimizer,
+            scaler
         )
 
         val_loss, val_accuracy = validate_one_epoch(
@@ -393,18 +450,19 @@ def train_model(
             "train_accuracy": train_accuracy,
             "validation_loss": val_loss,
             "validation_accuracy": val_accuracy,
+            "epoch_duration_seconds": time.monotonic() - epoch_started,
             "learning_rate": current_lr
         })
 
         # Save the best model.
-        if val_loss < best_val_loss:
+        improved = val_loss < best_val_loss
+        if improved:
 
             best_val_loss = val_loss
 
             epochs_without_improvement = 0
 
-            torch.save(
-                {
+            best_state = {
                     "model_name": model_name,
                     "model_state_dict": model.state_dict(),
                     "input_size": input_size,
@@ -412,10 +470,15 @@ def train_model(
                     "label_map": label_map,
                     "epoch": epoch,
                     "validation_loss": val_loss,
-                    "validation_accuracy": val_accuracy
-                },
-                checkpoint_path
-            )
+                    "validation_accuracy": val_accuracy,
+                    "architecture": architecture, "signature": signature,
+                    "run_signature": os.environ.get("ISL_RUN_SIGNATURE"),
+                    "dataset_fingerprint": os.environ.get("ISL_DATASET_FINGERPRINT"), "training_config": TRAIN
+                }
+            best_snapshot = {**best_state, "model_state_dict": {
+                key: value.detach().cpu().clone() for key, value in model.state_dict().items()
+            }}
+            atomic_write(checkpoint_path, lambda stream: torch.save(best_state, stream))
 
             logger.info(
                 "Saved best checkpoint: %s",
@@ -429,6 +492,9 @@ def train_model(
         # Replace atomically after each completed epoch.
         state = {
             "model_name": model_name, "input_size": input_size, "label_map": label_map,
+            "architecture": architecture, "signature": signature, "scaler_state_dict": scaler.state_dict(),
+            "run_signature": os.environ.get("ISL_RUN_SIGNATURE"),
+            "best_snapshot": best_snapshot,
             "model_state_dict": model.state_dict(), "optimizer_state_dict": optimizer.state_dict(),
             "scheduler_state_dict": scheduler.state_dict(), "epoch": epoch,
             "best_val_loss": best_val_loss, "epochs_without_improvement": epochs_without_improvement,
@@ -436,9 +502,25 @@ def train_model(
             "torch_state": torch.get_rng_state(),
             "cuda_states": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
         }
-        temporary = latest_path.with_suffix(".tmp")
-        torch.save(state, temporary)
-        temporary.replace(latest_path)
+        latest_path = CHECKPOINT_DIR / f"{model_name}_latest.pth"
+        if latest_path.exists():
+            try:
+                torch.load(latest_path, map_location="cpu", weights_only=False)
+            except Exception:
+                logger.warning("Keeping previous checkpoint because latest is invalid")
+            else:
+                def copy_previous(stream):
+                    with latest_path.open("rb") as source:
+                        shutil.copyfileobj(source, stream)
+                atomic_write(previous_path, copy_previous)
+        atomic_write(latest_path, lambda stream: torch.save(state, stream))
+        frequency = TRAIN.get("checkpoint_frequency", 0)
+        if frequency and epoch % frequency == 0:
+            archive = CHECKPOINT_DIR / f"{model_name}_epoch_{epoch:04d}.pth"
+            if not archive.exists():
+                atomic_write(archive, lambda stream: torch.save(state, stream))
+        if improved:
+            atomic_write(CHECKPOINT_DIR / f"{model_name}_best_training.pth", lambda stream: torch.save(state, stream))
 
         if epochs_without_improvement >= PATIENCE:
 
@@ -473,6 +555,8 @@ def main():
     parser = argparse.ArgumentParser(description="Train selected sign language models")
     parser.add_argument("--model", choices=["all", *MODELS], default="all")
     parser.add_argument("--resume", action="store_true", help="Resume trusted latest checkpoints")
+    parser.add_argument("--resume-available", action="store_true", help="Resume each available compatible checkpoint")
+    parser.add_argument("--resume-best", action="store_true", help="Resume the best completed training epoch")
     args = parser.parse_args()
 
     set_seed(RANDOM_SEED)
@@ -503,7 +587,7 @@ def main():
         train_dataset,
         batch_size=BATCH_SIZE,
         shuffle=True,
-        num_workers=0,
+        num_workers=TRAIN["workers"],
         pin_memory=torch.cuda.is_available()
     )
 
@@ -511,7 +595,7 @@ def main():
         validation_dataset,
         batch_size=BATCH_SIZE,
         shuffle=False,
-        num_workers=0,
+        num_workers=TRAIN["workers"],
         pin_memory=torch.cuda.is_available()
     )
 
@@ -536,6 +620,9 @@ def main():
     logger.info("Validation videos: %s", len(validation_dataset))
 
     results = []
+    dataset_files = [DATA_DIR / "train_X.npy", DATA_DIR / "validation_X.npy",
+                     ENGINEERED_DIR / "train_y.npy", ENGINEERED_DIR / "validation_y.npy"]
+    dataset_signature = fingerprint([(p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in dataset_files])
 
     for model_name in (MODELS if args.model == "all" else [args.model]):
 
@@ -546,7 +633,8 @@ def main():
             input_size=input_size,
             num_classes=num_classes,
             label_map=label_map,
-            resume=args.resume
+            resume="best" if args.resume_best else (True if args.resume else ("available" if args.resume_available else False)),
+            dataset_signature=dataset_signature
         )
 
         results.append(result)

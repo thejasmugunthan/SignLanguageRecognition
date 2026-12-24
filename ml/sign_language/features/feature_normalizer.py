@@ -102,7 +102,7 @@ def load_features(split_name):
             f"Expected 3D array, received {X.shape}"
         )
 
-    if not np.isfinite(X).all():
+    if any(not np.isfinite(X[i:i + 32]).all() for i in range(0, len(X), 32)):
 
         raise ValueError(
             f"Non-finite values found in {file_path}"
@@ -333,76 +333,67 @@ def save_statistics(statistics):
 # Main
 # --------------------------------------------------
 
+def fit_streaming(X, batch_size=32):
+    """Combine detected-frame moments without loading the whole training set."""
+    ranges = get_component_ranges(X)
+    totals = {name: [0, None, None] for name in ranges}
+    for offset in range(0, len(X), batch_size):
+        batch = X[offset:offset + batch_size]
+        if not np.isfinite(batch).all():
+            raise ValueError("Non-finite training features")
+        for name, (start, end) in ranges.items():
+            values = batch[:, :, start:end][batch[:, :, -NUMBER_OF_MASKS + MASK_INDEX[name]] == 1].astype(np.float64)
+            if not len(values):
+                continue
+            count, mean, m2 = totals[name]
+            n = len(values)
+            local_mean = values.mean(axis=0)
+            local_m2 = ((values - local_mean) ** 2).sum(axis=0)
+            if count:
+                delta = local_mean - mean
+                totals[name] = [count + n, mean + delta * n / (count + n),
+                                m2 + local_m2 + delta ** 2 * count * n / (count + n)]
+            else:
+                totals[name] = [n, local_mean, local_m2]
+    statistics = {}
+    for name, (count, mean, m2) in totals.items():
+        if not count:
+            raise ValueError(f"No training detections for {name}")
+        start, end = ranges[name]
+        std = np.sqrt(m2 / count)
+        statistics[name] = {"mean": mean.astype(np.float32), "std": np.where(std < 1e-6, 1, std).astype(np.float32),
+                            "start": start, "end": end}
+    return statistics
+
+
 def main():
-
+    from sign_language.utils.persistence import atomic_array, fingerprint, write_json
     create_directories()
-
-    # --------------------------------------------------
-    # 1. Load training data
-    # --------------------------------------------------
-
-    X_train = load_features("train")
-
-    logger.info(
-        "Training feature shape: %s",
-        X_train.shape
-    )
-
-    # --------------------------------------------------
-    # 2. Fit using training data only
-    # --------------------------------------------------
-
-    statistics, ranges = fit_normalizer(X_train)
-
-    # --------------------------------------------------
-    # 3. Save statistics
-    # --------------------------------------------------
-
-    save_statistics(statistics)
-
-    # --------------------------------------------------
-    # 4. Normalize all splits
-    # --------------------------------------------------
-
-    for split_name in SPLITS:
-
-        logger.info(
-            "Normalizing %s data.",
-            split_name
-        )
-
-        X = load_features(split_name)
-
-        if X.shape[2] != X_train.shape[2]:
-
-            raise ValueError(
-                f"Feature dimension mismatch in {split_name}"
-            )
-
-        X_normalized = normalize_features(
-            X,
-            statistics
-        )
-
-        output_file = (
-            OUTPUT_DIR
-            / f"{split_name}_X.npy"
-        )
-
-        np.save(
-            output_file,
-            X_normalized
-        )
-
-        logger.info(
-            "%s normalized shape: %s",
-            split_name,
-            X_normalized.shape
-        )
-
-        del X_normalized
-
-    logger.info("Feature normalization completed.")
+    train = np.load(INPUT_DIR / "train_X.npy", mmap_mode="r", allow_pickle=False)
+    stat = (INPUT_DIR / "train_X.npy").stat()
+    signature = fingerprint([stat.st_size, stat.st_mtime_ns, train.shape])
+    metadata = OUTPUT_DIR / "normalization_metadata.json"
+    statistics = None
+    if metadata.exists() and (OUTPUT_DIR / "normalization_statistics.json").exists():
+        if json.loads(metadata.read_text())["training_fingerprint"] == signature:
+            saved = json.loads((OUTPUT_DIR / "normalization_statistics.json").read_text())
+            statistics = {name: {**entry, "mean": np.asarray(entry["mean"], dtype=np.float32),
+                                  "std": np.asarray(entry["std"], dtype=np.float32)} for name, entry in saved.items()}
+    if statistics is None:
+        statistics = fit_streaming(train)
+        save_statistics(statistics)
+        write_json(metadata, {"training_fingerprint": signature, "schema_version": 1})
+    for split in SPLITS:
+        X = np.load(INPUT_DIR / f"{split}_X.npy", mmap_mode="r", allow_pickle=False)
+        if X.shape[1:] != train.shape[1:]:
+            raise ValueError(f"Feature dimensions differ: {split}")
+        with atomic_array(OUTPUT_DIR / f"{split}_X.npy", X.shape, np.float32) as output:
+            for offset in range(0, len(X), 32):
+                batch = X[offset:offset + 32]
+                if not np.isfinite(batch).all():
+                    raise ValueError(f"Non-finite features: {split}")
+                output[offset:offset + len(batch)] = normalize_features(batch, statistics)
+        logger.info("Normalized %s", split)
 
 
 if __name__ == "__main__":

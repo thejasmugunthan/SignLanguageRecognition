@@ -40,7 +40,7 @@ class PipelinePathTests(unittest.TestCase):
             self.assertEqual(result["original_path"], str(video))
             array = np.load(result["processed_path"], allow_pickle=False)
             self.assertEqual(array.shape, (video_preprocessor.TARGET_FRAMES, 2, 2, 3))
-            self.assertEqual(array.dtype, np.float32)
+            self.assertEqual(array.dtype, np.uint8)
 
     def test_stratified_split_integrity(self):
         data = pd.DataFrame([{"video": f"{c}/{i}.mp4", "class_name": c}

@@ -31,6 +31,8 @@ def run_stage(option: str, model: str = "all", resume: bool = False) -> int:
     command = [sys.executable, "-m", module]
     if option == "10":
         command.append("--validation-only")
+    if option == "12":
+        command.append("--final-test")
     if option == "9":
         command.extend(["--model", model])
         if resume:

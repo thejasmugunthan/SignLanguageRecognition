@@ -1,9 +1,11 @@
 import json
 import logging
+import os
 
 from pathlib import Path
 
 import pandas as pd
+from sign_language.config import load_settings
 
 from sklearn.model_selection import (
     train_test_split,
@@ -30,11 +32,11 @@ OUTPUT_DIR.mkdir(
     exist_ok=True
 )
 
-RANDOM_STATE = 42
-
-TRAIN_RATIO = 0.70
-VALIDATION_RATIO = 0.15
-TEST_RATIO = 0.15
+_split = load_settings()["split"]
+RANDOM_STATE = _split["seed"]
+TRAIN_RATIO = _split["train"]
+VALIDATION_RATIO = _split["validation"]
+TEST_RATIO = _split["test"]
 
 # Change only if your metadata actually contains signer IDs.
 SIGNER_COLUMN = "signer_id"
@@ -96,6 +98,13 @@ def validate_configuration():
 def load_metadata():
 
     df = pd.read_csv(METADATA_FILE)
+    signer_file = os.environ.get("ISL_SIGNER_METADATA")
+    if signer_file:
+        signers = pd.read_csv(signer_file, dtype=str)
+        if not {"video", SIGNER_COLUMN}.issubset(signers.columns) or signers["video"].duplicated().any():
+            raise ValueError("Signer metadata must contain unique video and signer_id columns")
+        df = df.drop(columns=[SIGNER_COLUMN], errors="ignore").merge(
+            signers[["video", SIGNER_COLUMN]], on="video", how="left", validate="one_to_one")
 
     required_columns = {
         "video",
@@ -249,7 +258,7 @@ def stratified_split(df):
 # SIGNER-AWARE SPLITTING
 # ============================================================
 
-def signer_aware_split(df):
+def signer_aware_split(df, seed=RANDOM_STATE):
 
     if SIGNER_COLUMN not in df.columns:
 
@@ -282,7 +291,7 @@ def signer_aware_split(df):
             VALIDATION_RATIO + TEST_RATIO
         ),
 
-        random_state=RANDOM_STATE
+        random_state=seed
 
     )
 
@@ -312,7 +321,7 @@ def signer_aware_split(df):
             / (VALIDATION_RATIO + TEST_RATIO)
         ),
 
-        random_state=RANDOM_STATE
+        random_state=seed
 
     )
 
@@ -343,7 +352,8 @@ def signer_aware_split(df):
 def check_split_integrity(
     train_df,
     validation_df,
-    test_df
+    test_df,
+    signer_aware=True
 ):
 
     splits = {
@@ -393,7 +403,7 @@ def check_split_integrity(
 
     # Signer leakage check.
 
-    if SIGNER_COLUMN in train_df.columns:
+    if signer_aware and SIGNER_COLUMN in train_df.columns:
 
         train_signers = set(
             train_df[SIGNER_COLUMN].dropna()
@@ -539,16 +549,24 @@ def main():
     signer_aware = (
         USE_SIGNER_AWARE_SPLIT
         and SIGNER_COLUMN in df.columns
+        and df[SIGNER_COLUMN].notna().all()
     )
 
     if signer_aware:
+        classes = set(df["class_name"])
+        for seed in range(RANDOM_STATE, RANDOM_STATE + 64):
+            try:
+                candidate = signer_aware_split(df, seed)
+            except ValueError:
+                continue
+            if all(set(part["class_name"]) == classes for part in candidate):
+                train_df, validation_df, test_df = candidate
+                break
+        else:
+            logger.warning("Signer grouping could not preserve class coverage. Using video stratification.")
+            signer_aware = False
 
-        train_df, validation_df, test_df = (
-            signer_aware_split(df)
-        )
-
-    else:
-
+    if not signer_aware:
         logger.warning(
             "Signer metadata unavailable. "
             "Using video-level stratified splitting. "
@@ -562,7 +580,8 @@ def main():
     check_split_integrity(
         train_df,
         validation_df,
-        test_df
+        test_df,
+        signer_aware=signer_aware
     )
 
     save_splits(

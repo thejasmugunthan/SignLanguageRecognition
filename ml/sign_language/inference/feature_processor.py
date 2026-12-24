@@ -3,16 +3,21 @@ import numpy as np
 import mediapipe as mp
 
 from collections import deque
+from sign_language.config import load_settings
 
 
 class FeatureProcessor:
 
     def __init__(
         self,
-        sequence_length=64,
-        feature_dim=1633
+        sequence_length=None,
+        feature_dim=1633,
+        mediapipe_settings=None
     ):
 
+        settings = load_settings()
+        sequence_length = sequence_length or settings["preprocessing"]["frames"]
+        mp_settings = mediapipe_settings or settings["mediapipe"]
         self.sequence_length = sequence_length
         self.feature_dim = feature_dim
 
@@ -24,12 +29,12 @@ class FeatureProcessor:
 
         self.holistic = self.mp_holistic.Holistic(
             static_image_mode=False,
-            model_complexity=1,
+            model_complexity=mp_settings["model_complexity"],
             smooth_landmarks=True,
             enable_segmentation=False,
             refine_face_landmarks=False,
-            min_detection_confidence=0.5,
-            min_tracking_confidence=0.5
+            min_detection_confidence=mp_settings["detection_confidence"],
+            min_tracking_confidence=mp_settings["tracking_confidence"]
         )
 
     @staticmethod

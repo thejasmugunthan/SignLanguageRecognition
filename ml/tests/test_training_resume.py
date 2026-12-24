@@ -20,3 +20,9 @@ def test_training_resume(tmp_path, monkeypatch):
     state = torch.load(tmp_path / "lstm_latest.pth", weights_only=False, map_location="cpu")
     assert state["epoch"] == 2
     assert len(state["history"]) == 2
+    (tmp_path / "lstm_latest.pth").write_bytes(b"corrupt")
+    monkeypatch.setattr(train, "EPOCHS", 3)
+    train.train_model(**args, resume="available")
+    recovered = torch.load(tmp_path / "lstm_latest.pth", weights_only=False, map_location="cpu")
+    assert recovered["epoch"] == 3
+    assert len(recovered["history"]) == 3

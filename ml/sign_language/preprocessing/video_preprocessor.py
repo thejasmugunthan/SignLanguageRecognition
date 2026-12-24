@@ -1,8 +1,11 @@
 import os
+import hashlib
 import json
 import cv2
 import numpy as np
 import pandas as pd
+from sign_language.config import load_settings
+from sign_language.utils.persistence import atomic_write, write_json
 
 from pathlib import Path
 from tqdm import tqdm
@@ -28,13 +31,14 @@ SPLITS = ["train", "validation", "test"]
 # Initial preprocessing configuration.
 # Review these values after inspecting your dataset statistics.
 
-TARGET_FPS = 15
-TARGET_FRAMES = 64
+_settings = load_settings()["preprocessing"]
+TARGET_FPS = _settings["fps"]
+TARGET_FRAMES = _settings["frames"]
 
-FRAME_WIDTH = 256
-FRAME_HEIGHT = 256
+FRAME_WIDTH = _settings["width"]
+FRAME_HEIGHT = _settings["height"]
 
-MIN_FRAMES = 8
+MIN_FRAMES = _settings["min_frames"]
 
 SUPPORTED_FORMATS = (
     ".mp4",
@@ -135,76 +139,35 @@ def resize_and_pad(frame):
 # ============================================================
 
 def extract_frames(video_path):
-
+    """Decode sequentially into a fixed-size uint8 buffer."""
     capture = cv2.VideoCapture(str(video_path))
-
-    if not capture.isOpened():
-        raise RuntimeError(
-            f"Unable to open video: {video_path}"
-        )
-
     try:
-        source_fps = capture.get(cv2.CAP_PROP_FPS)
-
-        if not np.isfinite(source_fps) or source_fps <= 0:
-            raise RuntimeError(
-                "Invalid or unavailable video FPS."
-            )
-
-        total_frames = int(
-            capture.get(cv2.CAP_PROP_FRAME_COUNT)
-        )
-
-        if total_frames <= 0:
-            raise RuntimeError(
-                "Video contains no readable frames."
-            )
-
-        duration = total_frames / source_fps
-
-        # Sample approximately TARGET_FPS frames per second.
-        sample_interval = max(
-            1,
-            int(round(source_fps / TARGET_FPS)),
-        )
-
-        frames = []
-
-        frame_index = 0
-
-        while True:
-
-            success, frame = capture.read()
-
-            if not success:
-                break
-
-            if frame_index % sample_interval == 0:
-
-                frame = cv2.cvtColor(
-                    frame,
-                    cv2.COLOR_BGR2RGB,
-                )
-
-                frame = resize_and_pad(frame)
-
-                frames.append(frame)
-
-            frame_index += 1
-
-        if len(frames) < MIN_FRAMES:
-            raise RuntimeError(
-                f"Insufficient readable sampled frames: "
-                f"{len(frames)}"
-            )
-
-        return np.asarray(frames, dtype=np.uint8), {
-            "source_fps": float(source_fps),
-            "source_frames": total_frames,
-            "source_duration": float(duration),
-            "sampled_frames": len(frames),
-        }
-
+        if not capture.isOpened():
+            raise RuntimeError(f"Unable to open video: {video_path}")
+        fps = capture.get(cv2.CAP_PROP_FPS)
+        total = int(capture.get(cv2.CAP_PROP_FRAME_COUNT))
+        if not np.isfinite(fps) or fps <= 0 or total <= 0:
+            raise RuntimeError("Invalid video frame metadata")
+        interval = max(1, int(round(fps / TARGET_FPS)))
+        sampled = (total + interval - 1) // interval
+        if sampled < MIN_FRAMES:
+            raise RuntimeError(f"Insufficient sampled frames: {sampled}")
+        indices = np.rint(np.linspace(0, sampled - 1, TARGET_FRAMES)).astype(int) * interval
+        frames = np.empty((TARGET_FRAMES, FRAME_HEIGHT, FRAME_WIDTH, 3), dtype=np.uint8)
+        index = 0
+        position = 0
+        while position < TARGET_FRAMES:
+            ok, frame = capture.read()
+            if not ok:
+                raise RuntimeError(f"Video ended before expected frame {indices[position]}")
+            if index == indices[position]:
+                frame = resize_and_pad(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+                while position < TARGET_FRAMES and indices[position] == index:
+                    frames[position] = frame
+                    position += 1
+            index += 1
+        return frames, {"source_fps": float(fps), "source_frames": total,
+                        "source_duration": total / fps, "sampled_frames": sampled}
     finally:
         capture.release()
 
@@ -268,20 +231,22 @@ def process_video(row, split_name, index):
             f"Unsupported video format: {video_path.suffix}"
         )
 
-    video_id = f"{index:07d}_{video_path.stem}"
+    # The same basename and row index can occur in different splits.
+    relative_id = Path(row["video"]).as_posix().replace("\\", "/")
+    video_id = hashlib.sha256(relative_id.encode("utf-8")).hexdigest()[:24]
     output_path = OUTPUT_DIR / split_name / f"{video_id}.npy"
     sidecar = output_path.with_suffix(".json")
     stat = video_path.stat()
     fingerprint = {
         "source": str(video_path.resolve()), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
         "settings": [TARGET_FPS, TARGET_FRAMES, FRAME_WIDTH, FRAME_HEIGHT, MIN_FRAMES],
-        "version": 1,
+        "version": 2,
     }
     if output_path.exists() and sidecar.exists() and os.environ.get("ISL_REBUILD") != "1":
         try:
             cached = json.loads(sidecar.read_text(encoding="utf-8"))
             array = np.load(output_path, mmap_mode="r", allow_pickle=False)
-            valid = array.shape == (TARGET_FRAMES, FRAME_HEIGHT, FRAME_WIDTH, 3) and array.dtype == np.float32
+            valid = array.shape == (TARGET_FRAMES, FRAME_HEIGHT, FRAME_WIDTH, 3) and array.dtype == np.uint8
             del array
             if valid and cached["fingerprint"] == fingerprint:
                 return cached["result"]
@@ -292,11 +257,7 @@ def process_video(row, split_name, index):
 
     frames = temporal_resample(frames)
 
-    frames = normalize_frames(frames)
-
-    # Use a unique filename to prevent overwriting videos
-    # with identical filenames in different class folders.
-    video_id = f"{index:07d}_{video_path.stem}"
+    # Store compact RGB bytes. Consumers convert to floats when needed.
 
     output_path = (
         OUTPUT_DIR
@@ -306,10 +267,7 @@ def process_video(row, split_name, index):
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    temporary = output_path.with_suffix(".tmp")
-    with temporary.open("wb") as stream:
-        np.save(stream, frames, allow_pickle=False)
-    temporary.replace(output_path)
+    atomic_write(output_path, lambda stream: np.save(stream, frames, allow_pickle=False))
 
     label = row["class_name"]
 
@@ -328,7 +286,7 @@ def process_video(row, split_name, index):
         "error": None,
     }
 
-    sidecar.write_text(json.dumps({"fingerprint": fingerprint, "result": result}), encoding="utf-8")
+    write_json(sidecar, {"fingerprint": fingerprint, "result": result})
     return result
 
 

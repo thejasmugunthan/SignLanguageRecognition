@@ -1,5 +1,4 @@
-"""Automatic workflows for local development and Colab training."""
-import importlib.util
+"""Compatibility entry points for the shared pipeline and local application."""
 import os
 from pathlib import Path
 import shutil
@@ -8,66 +7,6 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parent
-
-
-def in_colab():
-    if os.environ.get("ISL_RUNTIME") == "colab" or os.environ.get("COLAB_RELEASE_TAG"):
-        return True
-    if sys.platform != "linux" or not Path("/content").exists():
-        return False
-    try:
-        return importlib.util.find_spec("google.colab") is not None
-    except ModuleNotFoundError:
-        return False
-
-
-def colab_workflow(run_stage, model="all", resume=False):
-    drive = Path("/content/drive/MyDrive")
-    if not drive.is_dir():
-        print("Mount Drive in a Colab cell with drive.mount('/content/drive') first.")
-        return 1
-    base = drive / "SignLanguageRecognition"
-    data = Path(os.environ.get("ISL_DATA_ROOT", base / "data"))
-    dataset = Path(os.environ.get("ISL_DATASET_ROOT", data / "raw/INCLUDE_Dataset"))
-    if not dataset.is_dir():
-        print(f"Dataset folder not found: {dataset}")
-        return 1
-    os.environ["ISL_DATA_ROOT"] = str(data)
-    os.environ.setdefault("ISL_ARTIFACT_ROOT", str(base / "artifacts"))
-    print("Colab workflow: inspect, validate, split, preprocess, extract, build, normalize, train, validate.", flush=True)
-    print("Data:", data, "| Artifacts:", os.environ["ISL_ARTIFACT_ROOT"], flush=True)
-    for stage in ("2", "3", "4", "5", "6", "7", "8", "9", "10"):
-        code = run_stage(stage, model, resume if stage == "9" else False)
-        if code:
-            print(f"Stopped at stage {stage} (exit {code}).")
-            return code
-    print("Validation complete. Use stage 12 for the final test.")
-    return 0
-
-
-def local_training_workflow(run_stage, model="all", resume=False):
-    """Run the complete ML pipeline on this computer."""
-    data = Path(os.environ.get("ISL_DATA_ROOT", ROOT / "data")).expanduser().resolve()
-    dataset = Path(os.environ.get("ISL_DATASET_ROOT", data / "raw/INCLUDE_Dataset")).expanduser().resolve()
-    if not dataset.is_dir():
-        print(f"Dataset folder not found: {dataset}")
-        print("Set ISL_DATASET_ROOT to the local folder containing your INCLUDE videos.")
-        return 1
-    extensions = {".mp4", ".avi", ".mov", ".mkv", ".webm", ".mpeg", ".mpg"}
-    if not any(path.suffix.lower() in extensions for path in dataset.rglob("*") if path.is_file()):
-        print(f"No videos found under {dataset}. Extract the dataset first.")
-        return 1
-    os.environ["ISL_DATA_ROOT"] = str(data)
-    os.environ["ISL_DATASET_ROOT"] = str(dataset)
-    print(f"Local training: dataset={dataset}, model={model}", flush=True)
-    print("Running inspection, validation, splitting, preprocessing, features, training and evaluation.", flush=True)
-    for stage in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "12"):
-        code = run_stage(stage, model, resume if stage == "9" else False)
-        if code:
-            print(f"Stopped at stage {stage} (exit {code}).")
-            return code
-    print("Training and evaluation completed.")
-    return 0
 
 
 def local_workflow(run_stage):
@@ -124,9 +63,10 @@ def local_workflow(run_stage):
                 process.wait()
 
 
-def automatic_workflow(run_stage, model="all", resume=False):
-    if in_colab():
-        print("Detected Google Colab.")
-        return colab_workflow(run_stage, model, resume)
-    print("Detected local environment.")
-    return local_training_workflow(run_stage, model, resume)
+def automatic_workflow(run_stage=None, model="all", resume=False):
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "ml") + os.pathsep + env.get("PYTHONPATH", "")
+    command = [sys.executable, "-m", "sign_language.pipeline.run", "--workflow", "auto", "--model", model]
+    if resume:
+        command.append("--resume")
+    return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
