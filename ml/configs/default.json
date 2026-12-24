@@ -1,0 +1,13 @@
+{
+  "preprocessing": {"frames": 64, "width": 256, "height": 256, "fps": 15, "min_frames": 8},
+  "mediapipe": {"model_complexity": 1, "detection_confidence": 0.5, "tracking_confidence": 0.5},
+  "split": {"train": 0.7, "validation": 0.15, "test": 0.15, "seed": 42},
+  "models": {
+    "lstm": {"hidden_size": 256, "num_layers": 2, "dropout": 0.3},
+    "gru": {"hidden_size": 256, "num_layers": 2, "dropout": 0.3},
+    "transformer": {"d_model": 256, "num_heads": 8, "num_layers": 3, "dropout": 0.3}
+  },
+  "training": {"batch_size": 32, "epochs": 50, "learning_rate": 0.0005, "weight_decay": 0.0001, "patience": 8, "seed": 42, "workers": 0, "mixed_precision": true, "checkpoint_frequency": 0},
+  "evaluation": {"selection_metric": "macro_f1"},
+  "feature_schema_version": 1
+}

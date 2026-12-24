@@ -30,14 +30,8 @@ def statistics_path():
 
 
 def verify_bundle(bundle):
-    from sign_language.tools.export_model import digest
-    manifest = json.loads((bundle / "manifest.json").read_text(encoding="utf-8"))
-    for name in ("model.pth", "label_map.json", "normalization_statistics.json"):
-        if digest(bundle / name) != manifest["sha256"][name]:
-            raise ValueError(f"Bundle checksum mismatch: {name}")
-    if manifest["model"] not in {"lstm", "gru", "transformer"}:
-        raise ValueError("Invalid bundle model")
-    return manifest
+    from sign_language.tools.export_model import validate_bundle
+    return validate_bundle(bundle)
 
 
 def load_label_map():
@@ -92,7 +86,8 @@ def load_best_model():
     model = create_model(
         model_name=model_name,
         input_size=input_dim,
-        num_classes=num_classes
+        num_classes=num_classes,
+        architecture=checkpoint.get("architecture")
     )
 
     model.load_state_dict(state_dict)

@@ -27,7 +27,7 @@ class SignLanguageDataset(Dataset):
                 f"Expected 3D features, received {self.X.shape}"
             )
 
-        if not np.isfinite(self.X).all():
+        if any(not np.isfinite(self.X[i:i + 32]).all() for i in range(0, len(self.X), 32)):
             raise ValueError(
                 "Features contain NaN or infinite values."
             )

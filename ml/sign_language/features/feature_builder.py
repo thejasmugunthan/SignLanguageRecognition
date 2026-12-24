@@ -42,7 +42,8 @@ REPORTS_DIR = ARTIFACT_ROOT / "reports"
 
 SPLITS = ["train", "validation", "test"]
 
-EXPECTED_FRAMES = 64
+from sign_language.config import load_settings
+EXPECTED_FRAMES = load_settings()["preprocessing"]["frames"]
 
 LANDMARK_COMPONENTS = [
     "left_hand",
@@ -341,146 +342,61 @@ def process_split(split_name, label_map=None):
 # --------------------------------------------------
 
 def main():
-
+    """Build reusable per-video features and disk-backed split arrays."""
+    from sign_language.utils.persistence import atomic_array, atomic_write, fingerprint, write_json
     create_directories()
-
-    logger.info("Starting feature engineering.")
-
-    # --------------------------------------------------
-    # 1. Process training data first
-    # --------------------------------------------------
-
-    train_dir = INPUT_DIR / "train"
-
-    train_files = sorted(train_dir.glob("*.npz"))
-
-    if not train_files:
-        raise RuntimeError("No training landmark files found.")
-
-    class_names = set()
-    for file in train_files:
-        with np.load(file, allow_pickle=False) as archive:
-            class_names.add(str(archive["label"].item()))
-    class_names = sorted(class_names)
-
-    label_map = {
-        class_name: index
-        for index, class_name in enumerate(class_names)
-    }
-
-    logger.info(
-        "Number of training classes: %s",
-        len(label_map)
-    )
-
-    # Save label mapping.
-    with open(
-        OUTPUT_DIR / "label_map.json",
-        "w",
-        encoding="utf-8"
-    ) as file:
-
-        json.dump(
-            label_map,
-            file,
-            indent=4
-        )
-
-    all_manifest = []
-
-    # --------------------------------------------------
-    # 2. Process each split
-    # --------------------------------------------------
-
-    feature_dimension = None
-
-    for split_name in SPLITS:
-
-        logger.info("Processing split: %s", split_name)
-
-        if split_name == "train":
-
-            X, y, manifest = process_split(
-                split_name,
-                label_map
-            )
-
-        else:
-
-            X, y, manifest = process_split(
-                split_name,
-                label_map
-            )
-
-        if feature_dimension is None:
-
-            feature_dimension = X.shape[2]
-
-        elif X.shape[2] != feature_dimension:
-
-            raise ValueError(
-                "Feature dimensions differ between splits."
-            )
-
-        np.save(
-            OUTPUT_DIR / f"{split_name}_X.npy",
-            X
-        )
-
-        np.save(
-            OUTPUT_DIR / f"{split_name}_y.npy",
-            y
-        )
-
-        logger.info(
-            "%s shape: %s",
-            split_name,
-            X.shape
-        )
-
-        all_manifest.extend([
-            {
-                **row,
-                "split": split_name
-            }
-            for row in manifest
-        ])
-
-    # --------------------------------------------------
-    # 3. Save manifest
-    # --------------------------------------------------
-
-    manifest_df = pd.DataFrame(all_manifest)
-
-    manifest_df.to_csv(
-        OUTPUT_DIR / "feature_manifest.csv",
-        index=False
-    )
-
-    # --------------------------------------------------
-    # 4. Save summary
-    # --------------------------------------------------
-
-    summary = {
-        "number_of_classes": len(label_map),
-        "feature_dimension": feature_dimension,
-        "sequence_length": EXPECTED_FRAMES,
-        "label_map": label_map,
-    }
-
-    with open(
-        OUTPUT_DIR / "feature_summary.json",
-        "w",
-        encoding="utf-8"
-    ) as file:
-
-        json.dump(
-            summary,
-            file,
-            indent=4
-        )
-
-    logger.info("Feature engineering completed.")
+    report = pd.read_csv(REPORTS_DIR / "landmark_extraction_report.csv")
+    if (report["status"] != "success").any():
+        raise RuntimeError("Landmark extraction has failed videos. Resume extraction first.")
+    files = {split: sorted(Path(path) for path in report.loc[report["split"] == split, "feature_path"])
+             for split in SPLITS}
+    if any(not paths for paths in files.values()):
+        raise RuntimeError("Every split must contain landmark files")
+    def label_for(path):
+        with np.load(path, allow_pickle=False) as archive:
+            return str(archive["label"].item())
+    labels = sorted({label_for(path) for path in files["train"]})
+    label_map = {label: index for index, label in enumerate(labels)}
+    manifest = []
+    dimension = None
+    for split, paths in files.items():
+        targets = np.asarray([label_map[label_for(path)] for path in paths], dtype=np.int64)
+        first, masks = load_landmark_file(paths[0])
+        validate_landmarks(first, masks)
+        dimension = build_feature_sequence(first, masks).shape[1]
+        with atomic_array(OUTPUT_DIR / f"{split}_X.npy", (len(paths), EXPECTED_FRAMES, dimension), np.float32) as output:
+            for index, path in enumerate(paths):
+                stat = path.stat()
+                signature = fingerprint([stat.st_size, stat.st_mtime_ns, EXPECTED_FRAMES, 1])
+                cache = OUTPUT_DIR / "samples" / split / (path.stem + ".npy")
+                meta = cache.with_suffix(".json")
+                sequence = None
+                if cache.exists() and meta.exists() and __import__("os").environ.get("ISL_REBUILD") != "1":
+                    try:
+                        if json.loads(meta.read_text())["fingerprint"] == signature:
+                            candidate = np.load(cache, allow_pickle=False)
+                            if candidate.shape == (EXPECTED_FRAMES, dimension) and candidate.dtype == np.float32 and np.isfinite(candidate).all():
+                                sequence = candidate
+                    except (OSError, ValueError, KeyError):
+                        pass
+                if sequence is None:
+                    landmarks, masks = load_landmark_file(path)
+                    validate_landmarks(landmarks, masks)
+                    sequence = build_feature_sequence(landmarks, masks)
+                    if sequence.shape != (EXPECTED_FRAMES, dimension):
+                        raise ValueError(f"Feature shape mismatch: {path}")
+                    atomic_write(cache, lambda stream: np.save(stream, sequence, allow_pickle=False))
+                    write_json(meta, {"fingerprint": signature})
+                output[index] = sequence
+                manifest.append({"file": path.name, "class_name": label_for(path), "label_id": int(targets[index]),
+                                 "split": split, "status": "success", "feature_shape": str(sequence.shape)})
+        atomic_write(OUTPUT_DIR / f"{split}_y.npy", lambda stream: np.save(stream, targets, allow_pickle=False))
+    write_json(OUTPUT_DIR / "label_map.json", label_map)
+    write_json(OUTPUT_DIR / "feature_schema.json", {"version": 1, "frames": EXPECTED_FRAMES,
+               "dimension": dimension, "components": LANDMARK_COMPONENTS, "masks": MASK_COMPONENTS})
+    write_json(OUTPUT_DIR / "feature_summary.json", {"number_of_classes": len(label_map),
+               "feature_dimension": dimension, "sequence_length": EXPECTED_FRAMES, "label_map": label_map})
+    pd.DataFrame(manifest).to_csv(OUTPUT_DIR / "feature_manifest.csv", index=False)
 
 
 if __name__ == "__main__":
