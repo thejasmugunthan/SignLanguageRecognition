@@ -24,6 +24,10 @@ def validate_bundle(bundle):
     if manifest["model"] not in {"lstm", "gru", "transformer"}:
         raise ValueError("Invalid bundle model")
     required = {"model.pth", "label_map.json", "normalization_statistics.json"}
+    if manifest.get("secondary") or manifest.get("format_version") == 3:
+        if manifest.get("secondary") != "motion-v1" or manifest["model"] != "transformer":
+            raise ValueError("Unsupported secondary model")
+        required.update({"motion.pt", "candidate.json", "evaluation.json"})
     if not required.issubset(manifest["sha256"]):
         raise ValueError("Incomplete bundle manifest")
     for name, checksum in manifest["sha256"].items():

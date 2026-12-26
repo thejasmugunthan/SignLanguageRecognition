@@ -6,7 +6,8 @@ from torch.utils.data import Dataset
 
 class SignLanguageDataset(Dataset):
 
-    def __init__(self, features_path, labels_path):
+    def __init__(self, features_path, labels_path, augment=False):
+        self.augment = augment
 
         self.X = np.load(
             features_path,
@@ -48,6 +49,11 @@ class SignLanguageDataset(Dataset):
             np.array(self.X[index], dtype=np.float32)
         )
 
+        if self.augment and len(features) > 3 and torch.rand(()).item() < 0.5:
+            # Monotonic time warp keeps endpoints and all landmark masks together.
+            exponent = 0.85 + 0.3 * torch.rand(()).item()
+            time = torch.linspace(0, 1, len(features)).pow(exponent)
+            features = features[(time * (len(features) - 1)).round().long()]
         label = torch.tensor(
             int(self.y[index]),
             dtype=torch.long

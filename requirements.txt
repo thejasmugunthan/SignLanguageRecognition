@@ -7,9 +7,15 @@ tqdm
 matplotlib
 seaborn
 scikit-learn
+# Use the prebuilt SentencePiece wheel on Intel Macs.
+sentencepiece==0.2.2; sys_platform == "darwin" and platform_machine == "x86_64"
 mediapipe==0.10.21
 python-dotenv
 
-torch
+torch==2.2.2; sys_platform == "darwin" and platform_machine == "x86_64"
+torch; sys_platform != "darwin" or platform_machine != "x86_64"
 fastapi
 uvicorn[standard]
+
+h5py>=3.10,<4
+requests>=2.31,<3

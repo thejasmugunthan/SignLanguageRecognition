@@ -236,6 +236,8 @@ def validate_one_epoch(
     criterion
 ):
 
+    from sklearn.metrics import f1_score
+    truth, guesses = [], []
     model.eval()
 
     total_loss = 0.0
@@ -267,6 +269,8 @@ def validate_one_epoch(
 
         predictions = outputs.argmax(dim=1)
 
+        truth.extend(labels.cpu().tolist())
+        guesses.extend(predictions.cpu().tolist())
         total_correct += (
             predictions == labels
         ).sum().item()
@@ -275,7 +279,8 @@ def validate_one_epoch(
 
     return (
         total_loss / total_samples,
-        total_correct / total_samples
+        total_correct / total_samples,
+        float(f1_score(truth, guesses, labels=sorted(set(truth)), average="macro", zero_division=0))
     )
 
 
@@ -308,8 +313,12 @@ def train_model(
     architecture = SETTINGS["models"][model_name]
     signature = fingerprint([model_name, architecture, input_size, label_map,
                              os.environ.get("ISL_RUN_SIGNATURE"), dataset_signature, LEARNING_RATE, WEIGHT_DECAY])
-    scaler = torch.amp.GradScaler("cuda", enabled=DEVICE.type == "cuda" and TRAIN["mixed_precision"])
-    criterion = nn.CrossEntropyLoss()
+    scaler = torch.cuda.amp.GradScaler() if DEVICE.type == "cuda" and TRAIN["mixed_precision"] else None
+    weights = None
+    if TRAIN.get("balanced_loss") and hasattr(train_loader.dataset, "y"):
+        counts = np.bincount(train_loader.dataset.y, minlength=num_classes)
+        weights = torch.as_tensor(1 / np.sqrt(counts.clip(min=1)), dtype=torch.float32, device=DEVICE)
+    criterion = nn.CrossEntropyLoss(weight=weights)
 
     optimizer = AdamW(
         model.parameters(),
@@ -342,6 +351,9 @@ def train_model(
     if resume == "best":
         latest_path = CHECKPOINT_DIR / f"{model_name}_best_training.pth"
         resume = True
+    if resume and not latest_path.exists() and previous_path.exists() and latest_path.name.endswith("_latest.pth"):
+        logger.warning("Latest checkpoint missing. Restoring previous epoch.")
+        latest_path = previous_path
     if resume == "available":
         resume = latest_path.exists()
         if resume:
@@ -367,7 +379,7 @@ def train_model(
         if state.get("signature") != signature:
             raise ValueError("Checkpoint configuration or dataset signature mismatch")
         model.load_state_dict(state["model_state_dict"])
-        if state.get("scaler_state_dict"):
+        if scaler is not None and state.get("scaler_state_dict"):
             scaler.load_state_dict(state["scaler_state_dict"])
         optimizer.load_state_dict(state["optimizer_state_dict"])
         scheduler.load_state_dict(state["scheduler_state_dict"])
@@ -395,7 +407,8 @@ def train_model(
             if recovered.get("signature") != signature:
                 raise ValueError("Best training checkpoint has an incompatible signature")
             best_state = {"model_name": model_name, "model_state_dict": recovered["model_state_dict"],
-                          "input_size": input_size, "num_classes": num_classes, "label_map": label_map,
+                          "input_size": input_size,
+                    "feature_schema_version": SETTINGS["feature_schema_version"], "num_classes": num_classes, "label_map": label_map,
                           "epoch": recovered["epoch"], "validation_loss": recovered["best_val_loss"],
                           "validation_accuracy": recovered["history"][-1]["validation_accuracy"],
                           "architecture": architecture, "signature": signature,
@@ -425,7 +438,7 @@ def train_model(
             scaler
         )
 
-        val_loss, val_accuracy = validate_one_epoch(
+        val_loss, val_accuracy, val_f1 = validate_one_epoch(
             model,
             validation_loader,
             criterion
@@ -450,12 +463,17 @@ def train_model(
             "train_accuracy": train_accuracy,
             "validation_loss": val_loss,
             "validation_accuracy": val_accuracy,
+            "validation_macro_f1": val_f1,
             "epoch_duration_seconds": time.monotonic() - epoch_started,
             "learning_rate": current_lr
         })
 
         # Save the best model.
-        improved = val_loss < best_val_loss
+        best_f1 = max((row.get("validation_macro_f1", -1) for row in history[:-1]), default=-1)
+        improved = val_f1 > best_f1 or (val_f1 == best_f1 and val_loss < best_val_loss)
+        logger.info("%s %.1f%% | validation macro F1 %.4f | ETA %.0fs to epoch limit",
+                    model_name, 100 * epoch / EPOCHS, val_f1,
+                    (EPOCHS - epoch) * history[-1]["epoch_duration_seconds"])
         if improved:
 
             best_val_loss = val_loss
@@ -466,11 +484,13 @@ def train_model(
                     "model_name": model_name,
                     "model_state_dict": model.state_dict(),
                     "input_size": input_size,
+                    "feature_schema_version": SETTINGS["feature_schema_version"],
                     "num_classes": num_classes,
                     "label_map": label_map,
                     "epoch": epoch,
                     "validation_loss": val_loss,
                     "validation_accuracy": val_accuracy,
+                    "validation_macro_f1": val_f1,
                     "architecture": architecture, "signature": signature,
                     "run_signature": os.environ.get("ISL_RUN_SIGNATURE"),
                     "dataset_fingerprint": os.environ.get("ISL_DATASET_FINGERPRINT"), "training_config": TRAIN
@@ -492,7 +512,7 @@ def train_model(
         # Replace atomically after each completed epoch.
         state = {
             "model_name": model_name, "input_size": input_size, "label_map": label_map,
-            "architecture": architecture, "signature": signature, "scaler_state_dict": scaler.state_dict(),
+            "architecture": architecture, "signature": signature, "scaler_state_dict": scaler.state_dict() if scaler is not None else None,
             "run_signature": os.environ.get("ISL_RUN_SIGNATURE"),
             "best_snapshot": best_snapshot,
             "model_state_dict": model.state_dict(), "optimizer_state_dict": optimizer.state_dict(),
@@ -575,7 +595,7 @@ def main():
     # Load datasets.
     train_dataset = SignLanguageDataset(
         DATA_DIR / "train_X.npy",
-        ENGINEERED_DIR / "train_y.npy"
+        ENGINEERED_DIR / "train_y.npy", augment=TRAIN.get("augment", False)
     )
 
     validation_dataset = SignLanguageDataset(
@@ -626,6 +646,7 @@ def main():
 
     for model_name in (MODELS if args.model == "all" else [args.model]):
 
+        set_seed(TRAIN["seed"])
         result = train_model(
             model_name=model_name,
             train_loader=train_loader,

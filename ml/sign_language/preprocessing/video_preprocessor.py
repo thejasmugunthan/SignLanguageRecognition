@@ -240,7 +240,7 @@ def process_video(row, split_name, index):
     fingerprint = {
         "source": str(video_path.resolve()), "size": stat.st_size, "mtime_ns": stat.st_mtime_ns,
         "settings": [TARGET_FPS, TARGET_FRAMES, FRAME_WIDTH, FRAME_HEIGHT, MIN_FRAMES],
-        "version": 2,
+        "version": 3, "label": row["class_name"],
     }
     if output_path.exists() and sidecar.exists() and os.environ.get("ISL_REBUILD") != "1":
         try:

@@ -217,6 +217,9 @@ def build_feature_sequence(landmarks, masks):
     if sequence.shape[0] != EXPECTED_FRAMES:
         raise ValueError("Unexpected temporal sequence length.")
 
+    if load_settings()["feature_schema_version"] == 2:
+        from sign_language.features.geometry import relative_features
+        sequence = relative_features(sequence)
     return sequence
 
 
@@ -357,17 +360,19 @@ def main():
             return str(archive["label"].item())
     labels = sorted({label_for(path) for path in files["train"]})
     label_map = {label: index for index, label in enumerate(labels)}
+    version = load_settings()["feature_schema_version"]
     manifest = []
     dimension = None
+    from tqdm import tqdm
     for split, paths in files.items():
         targets = np.asarray([label_map[label_for(path)] for path in paths], dtype=np.int64)
         first, masks = load_landmark_file(paths[0])
         validate_landmarks(first, masks)
         dimension = build_feature_sequence(first, masks).shape[1]
         with atomic_array(OUTPUT_DIR / f"{split}_X.npy", (len(paths), EXPECTED_FRAMES, dimension), np.float32) as output:
-            for index, path in enumerate(paths):
+            for index, path in enumerate(tqdm(paths, desc=f"Features {split}")):
                 stat = path.stat()
-                signature = fingerprint([stat.st_size, stat.st_mtime_ns, EXPECTED_FRAMES, 1])
+                signature = fingerprint([stat.st_size, stat.st_mtime_ns, EXPECTED_FRAMES, version])
                 cache = OUTPUT_DIR / "samples" / split / (path.stem + ".npy")
                 meta = cache.with_suffix(".json")
                 sequence = None
@@ -392,7 +397,7 @@ def main():
                                  "split": split, "status": "success", "feature_shape": str(sequence.shape)})
         atomic_write(OUTPUT_DIR / f"{split}_y.npy", lambda stream: np.save(stream, targets, allow_pickle=False))
     write_json(OUTPUT_DIR / "label_map.json", label_map)
-    write_json(OUTPUT_DIR / "feature_schema.json", {"version": 1, "frames": EXPECTED_FRAMES,
+    write_json(OUTPUT_DIR / "feature_schema.json", {"version": version, "frames": EXPECTED_FRAMES,
                "dimension": dimension, "components": LANDMARK_COMPONENTS, "masks": MASK_COMPONENTS})
     write_json(OUTPUT_DIR / "feature_summary.json", {"number_of_classes": len(label_map),
                "feature_dimension": dimension, "sequence_length": EXPECTED_FRAMES, "label_map": label_map})

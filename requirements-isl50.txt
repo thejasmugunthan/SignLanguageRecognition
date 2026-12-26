@@ -1,0 +1,4 @@
+-r requirements.txt
+# Pair the last Intel macOS torch wheel with its matching torchvision wheel.
+torchvision==0.17.2; sys_platform == "darwin" and platform_machine == "x86_64"
+torchvision; sys_platform != "darwin" or platform_machine != "x86_64"

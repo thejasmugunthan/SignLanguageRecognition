@@ -142,7 +142,8 @@ class FeatureProcessor:
 class FeatureNormalizer:
     """Apply the same component statistics and masks used during training."""
 
-    def __init__(self, statistics_path):
+    def __init__(self, statistics_path, version=None):
+        self.version = version if version is not None else load_settings()["feature_schema_version"]
         import json
         from pathlib import Path
         with Path(statistics_path).open(encoding="utf-8") as stream:
@@ -158,4 +159,7 @@ class FeatureNormalizer:
         sequence = np.asarray(sequence, dtype=np.float32)
         if sequence.ndim != 2 or sequence.shape[1] != 1633:
             raise ValueError("Expected a [frames, 1633] sequence")
+        if self.version == 2:
+            from sign_language.features.geometry import relative_features
+            sequence = relative_features(sequence)
         return normalize_features(sequence[None, ...], self.statistics)[0]

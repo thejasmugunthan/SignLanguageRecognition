@@ -142,7 +142,7 @@ def execute(stage, version, signature, resume=False, force=False, model="all", d
     env["PYTHONPATH"] = str(PROJECT_ROOT / "ml") + os.pathsep + env.get("PYTHONPATH", "")
     if force:
         env["ISL_REBUILD"] = "1"
-    command = [sys.executable, "-m", "sign_language." + MODULES[stage]]
+    command = [sys.executable, "-u", "-m", "sign_language." + MODULES[stage]]
     if stage == "train" and resume:
         command.append("--resume-available")
     if stage == "train":
@@ -179,6 +179,8 @@ def run(stage=None, resume=False, force_stage=None, version=None, model="all"):
     state = json.loads(state_path.read_text(encoding="utf-8")) if state_path.exists() else {}
     same_run = bool(state and state.get("signature") == signature and resume)
     if not same_run:
+        if resume and state:
+            log.warning("Configuration, dataset or code changed. Starting a new run.")
         state = {"run_id": uuid.uuid4().hex, "signature": signature, "git_commit": git_commit(), "stages": {}}
     state.update(dataset_fingerprint=dataset_fingerprint, code_fingerprint=code_fingerprint,
                  config_fingerprint=config_fingerprint)
@@ -208,6 +210,7 @@ def run(stage=None, resume=False, force_stage=None, version=None, model="all"):
                 raise FileExistsError("Export version already exists")
             version = "run-" + uuid.uuid4().hex[:12]
             state["version"] = version
+        log.info("Stage %d/%d: %s", STAGES.index(current) + 1, len(STAGES), current)
         state["current_stage"] = current
         state["stages"][current] = {"status": "running", "started_at": now()}
         write_json(state_path, state)
@@ -247,7 +250,9 @@ def main():
     if bool(args.stage) == bool(args.workflow):
         parser.error("Choose either --stage or --workflow auto")
     logging.basicConfig(level=logging.INFO)
-    run(args.stage, args.resume, args.force_stage, args.version, args.model)
+    from .activity import activity
+    with activity(ARTIFACT_ROOT):
+        run(args.stage, args.resume, args.force_stage, args.version, args.model)
 
 
 if __name__ == "__main__":

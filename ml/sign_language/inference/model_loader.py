@@ -81,7 +81,10 @@ def load_best_model():
 
     input_dim = int(checkpoint.get("input_size", 1633))
 
-    num_classes = len(load_label_map())
+    labels = load_label_map()
+    if "label_map" in checkpoint and {int(i): k for k, i in checkpoint["label_map"].items()} != labels:
+        raise ValueError("Checkpoint labels differ from the application vocabulary")
+    num_classes = len(labels)
 
     model = create_model(
         model_name=model_name,

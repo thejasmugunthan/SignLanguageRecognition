@@ -17,7 +17,7 @@ def main():
         base = Path(tmp)
         dataset = base / "data/raw/INCLUDE_Dataset"
         for label in range(2):
-            folder = dataset / f"class{label}"
+            folder = dataset / "Category" / f"class{label}"
             folder.mkdir(parents=True)
             for index in range(20):
                 writer = cv2.VideoWriter(str(folder / f"{index}.avi"), cv2.VideoWriter_fourcc(*"MJPG"), 15, (96, 96))

@@ -26,3 +26,9 @@ def test_training_resume(tmp_path, monkeypatch):
     recovered = torch.load(tmp_path / "lstm_latest.pth", weights_only=False, map_location="cpu")
     assert recovered["epoch"] == 3
     assert len(recovered["history"]) == 3
+
+    # If an interrupted file replacement left no latest file, recover the prior epoch.
+    (tmp_path / "lstm_latest.pth").unlink()
+    train.train_model(**args, resume="available")
+    restored = torch.load(tmp_path / "lstm_latest.pth", weights_only=False, map_location="cpu")
+    assert restored["epoch"] == 3 and restored["history"][:2] == recovered["history"][:2]

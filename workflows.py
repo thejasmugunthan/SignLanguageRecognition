@@ -5,6 +5,8 @@ import shutil
 import subprocess
 import sys
 import time
+from urllib.request import urlopen
+from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parent
 
@@ -31,20 +33,33 @@ def local_workflow(run_stage):
         print("Missing model files. Export a trained bundle and set ISL_BUNDLE_DIR.")
         print("\n".join(missing))
         return 1
-    code = run_stage("1")
-    if code:
-        return code
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT / "ml") + os.pathsep + env.get("PYTHONPATH", "")
     env.setdefault("ISL_INFERENCE_DEVICE", "cpu")
     commands = [
-        ([sys.executable, "-m", "uvicorn", "apps.backend.main:app", "--host", "127.0.0.1", "--port", "8000"], ROOT),
+        ([sys.executable, "-m", "uvicorn", "apps.backend.main:app", "--host", "127.0.0.1", "--port", "8000", "--ws-max-size", "2000000", "--limit-concurrency", "8"], ROOT),
         ([node, str(vite), "--host", "127.0.0.1", "--port", "5173", "--strictPort"], frontend),
     ]
     processes = []
     try:
         for command, cwd in commands:
             processes.append(subprocess.Popen(command, cwd=cwd, env=env))
+            if cwd == ROOT:
+                for _ in range(180):
+                    if processes[0].poll() is not None:
+                        return 1
+                    try:
+                        with urlopen("http://127.0.0.1:8000/health", timeout=1) as response:
+                            if response.status == 200:
+                                break
+                    except HTTPError:
+                        print("Model failed to load. Check the backend log.")
+                        return 1
+                    except OSError:
+                        time.sleep(.5)
+                else:
+                    print("Backend startup timed out")
+                    return 1
         print("Open http://127.0.0.1:5173 for webcam and speech. Press Ctrl+C to stop.", flush=True)
         while all(process.poll() is None for process in processes):
             time.sleep(0.5)
@@ -70,3 +85,13 @@ def automatic_workflow(run_stage=None, model="all", resume=False):
     if resume:
         command.append("--resume")
     return subprocess.run(command, cwd=ROOT, env=env, check=False).returncode
+
+
+def offline_workflow():
+    """The 50-sign candidate has no export, download or app launch stage."""
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT / "ml") + os.pathsep + env.get("PYTHONPATH", "")
+    env["PYTORCH_ENABLE_MPS_FALLBACK"] = "1"
+    env["HF_HUB_OFFLINE"] = "1"
+    return subprocess.run([sys.executable, "-u", "-m", "scripts.isl_offline"],
+                          cwd=ROOT, env=env, check=False).returncode

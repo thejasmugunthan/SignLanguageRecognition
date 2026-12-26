@@ -137,7 +137,7 @@ def load_model(model_name, input_dim, num_classes):
     checkpoint = torch.load(
         checkpoint_path,
         map_location=DEVICE,
-        weights_only=False
+        weights_only=True
     )
     if os.environ.get("ISL_RUN_SIGNATURE") and checkpoint.get("run_signature") != os.environ["ISL_RUN_SIGNATURE"]:
         raise ValueError(f"Checkpoint for {model_name} belongs to a different run")
@@ -217,7 +217,7 @@ def calculate_metrics(y_true, y_pred):
         precision_recall_fscore_support(
             y_true,
             y_pred,
-            average="macro",
+            labels=np.unique(y_true), average="macro",
             zero_division=0
         )
     )
@@ -320,7 +320,9 @@ def save_confusion_matrix(
     )
 
     # Large datasets may have too many classes for readable labels.
-    figure_size = max(10, len(class_names) * 0.45)
+    pd.DataFrame(matrix, index=class_names, columns=class_names).to_csv(
+        REPORTS_DIR / f"{model_name}_{split_name}_confusion_matrix.csv")
+    figure_size = min(24, max(10, len(class_names) * 0.45))
 
     plt.figure(
         figsize=(figure_size, figure_size)
@@ -329,8 +331,8 @@ def save_confusion_matrix(
     sns.heatmap(
         matrix,
         cmap="Blues",
-        xticklabels=class_names,
-        yticklabels=class_names
+        xticklabels=class_names if len(class_names) < 80 else False,
+        yticklabels=class_names if len(class_names) < 80 else False
     )
 
     plt.title(
@@ -406,6 +408,15 @@ def evaluate_model(model_name, dataloader, label_map, split_name):
     )
 
     metrics["model"] = model_name
+    metrics["evaluated_classes"] = len(np.unique(y_true))
+    metrics["total_classes"] = len(label_map)
+    if split_name == "test":
+        selection = json.loads((REPORTS_DIR / "best_model.json").read_text())
+        subset = [label_map[key] for key in selection.get("demo_signs", [])]
+        chosen = np.isin(y_true, subset)
+        metrics["demo_trials"] = int(chosen.sum())
+        if chosen.any():
+            metrics["demo_accuracy"] = float((y_true[chosen] == y_pred[chosen]).mean())
 
     logger.info(
         "%s | Accuracy: %.4f | Macro F1: %.4f",
@@ -498,6 +509,10 @@ def main():
     # --------------------------------------------------------
 
     best_model = validation_df.iloc[0]["model"]
+    report = pd.read_csv(REPORTS_DIR / f"{best_model}_validation_classification_report.csv", index_col=0)
+    # Candidates only. Live trials are required before claiming reliability.
+    demo = [key for key in label_map if report.loc[key, "support"] >= 2
+            and report.loc[key, "precision"] >= .8 and report.loc[key, "recall"] >= .8]
 
     logger.info(
         "Best model based on validation macro F1: %s",
@@ -512,7 +527,7 @@ def main():
 
         json.dump(
             {
-                "best_model": best_model,
+                "best_model": best_model, "demo_signs": demo,
                 "selection_metric": "validation_" + metric,
                 "selection_value": float(validation_df.iloc[0][metric]),
                 "metrics": {key: float(value) for key, value in validation_df.iloc[0].items()

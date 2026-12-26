@@ -1,3 +1,4 @@
+import time
 import os
 import cv2
 import csv
@@ -116,17 +117,11 @@ def get_sign_label(video_path):
         DATASET_ROOT
     )
 
-    folders = relative_path.split(os.sep)
-
-    if len(folders) < 3:
-
+    from sign_language.labels import sign_key
+    key = sign_key(relative_path)
+    if not key:
         return "Unknown", "Unknown"
-
-    category = folders[0]
-
-    sign_label = folders[1]
-
-    return category, sign_label
+    return tuple(key.split("/", 1)) if "/" in key else ("Flat", key)
 
 
 # ==================================================
@@ -296,6 +291,7 @@ def inspect_dataset():
 
     total_videos = len(videos)
 
+    started = time.monotonic()
     for number, video_path in enumerate(videos, start=1):
 
         # Identify category and sign
@@ -349,13 +345,13 @@ def inspect_dataset():
 
         # Display progress
 
-        if number % 100 == 0 or number == total_videos:
+        if number == 1 or number % 10 == 0 or number == total_videos:
 
             percentage = (number / total_videos) * 100
 
             print(
                 f"Video inspection: {number}/{total_videos} "
-                f"({percentage:.1f}%)"
+                f"({percentage:.1f}%) | inspection ETA {(time.monotonic()-started)*(total_videos-number)/number/60:.1f} min"
             )
 
     # ==================================================

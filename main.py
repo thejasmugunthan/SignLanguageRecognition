@@ -43,15 +43,27 @@ def run_stage(option: str, model: str = "all", resume: bool = False) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workflow", choices=["auto", "app"], help="Run automatic ML training or start the local web app")
+    parser.add_argument("--workflow", choices=["auto", "legacy", "app"], help="Run automatic ML training or start the local web app")
     parser.add_argument("--stage", choices=STAGES, help="Run one stage without the menu")
     parser.add_argument("--model", choices=["all", "lstm", "gru", "transformer"], default="all")
     parser.add_argument("--resume", action="store_true", help="Resume training from trusted latest checkpoints")
+    parser.add_argument("--status", action="store_true", help="Show local pipeline status")
     args = parser.parse_args()
+    if args.status:
+        sys.path.insert(0, str(ROOT / "ml"))
+        from sign_language.pipeline.activity import status
+        from sign_language.config import ARTIFACT_ROOT
+        status(ARTIFACT_ROOT)
+        return 0
     if args.workflow == "app":
         from workflows import local_workflow
         return local_workflow(run_stage)
     if args.workflow == "auto":
+        if args.model != "all":
+            parser.error("Use --workflow legacy for LSTM, GRU or Transformer training")
+        from workflows import offline_workflow
+        return offline_workflow()
+    if args.workflow == "legacy":
         from workflows import automatic_workflow
         return automatic_workflow(run_stage, args.model, args.resume)
     if args.stage:
@@ -67,11 +79,11 @@ def main() -> int:
         if option == "0":
             return 0
         if option in {"13", "14"}:
-            from workflows import automatic_workflow, local_workflow
+            from workflows import offline_workflow, local_workflow
             try:
                 if option == "13":
-                    print("Automatic workflow uses all models by default. This can take a long time.")
-                    code = automatic_workflow(run_stage)
+                    print("Offline ISL-50 training and evaluation. Checkpoints resume automatically.")
+                    code = offline_workflow()
                 else:
                     code = local_workflow(run_stage)
                 if code:

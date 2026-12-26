@@ -7,10 +7,7 @@ from pathlib import Path
 import pandas as pd
 from sign_language.config import load_settings
 
-from sklearn.model_selection import (
-    train_test_split,
-    GroupShuffleSplit
-)
+from sklearn.model_selection import GroupShuffleSplit
 
 from sign_language.config import (
     SPLITS_DIR,
@@ -192,66 +189,17 @@ def stratified_split(df):
         "Using stratified video-level splitting"
     )
 
-    class_counts = df["class_name"].value_counts()
-
-    insufficient = class_counts[
-        class_counts < 3
-    ]
-
-    if not insufficient.empty:
-
-        raise ValueError(
-            "Every class needs at least 3 unique videos "
-            "for three-way splitting. "
-            f"Insufficient classes: {insufficient.to_dict()}"
-        )
-
-    train_df, temporary_df = train_test_split(
-
-        df,
-
-        test_size=(
-            VALIDATION_RATIO + TEST_RATIO
-        ),
-
-        random_state=RANDOM_STATE,
-
-        stratify=df["class_name"]
-
-    )
-
-    relative_test_ratio = (
-        TEST_RATIO
-        / (VALIDATION_RATIO + TEST_RATIO)
-    )
-
-    temporary_counts = temporary_df["class_name"].value_counts()
-
-    if (temporary_counts < 2).any():
-
-        raise ValueError(
-            "The temporary split has fewer than two samples "
-            "in one or more classes. More samples are needed "
-            "for reliable stratification."
-        )
-
-    validation_df, test_df = train_test_split(
-
-        temporary_df,
-
-        test_size=relative_test_ratio,
-
-        random_state=RANDOM_STATE,
-
-        stratify=temporary_df["class_name"]
-
-    )
-
-    return (
-        train_df.copy(),
-        validation_df.copy(),
-        test_df.copy()
-    )
+    # Reserve training coverage first, then allocate both holdouts where possible.
+    groups = [[], [], []]
+    for _, group in df.sort_values("video").groupby("class_name"):
+        group = group.sample(frac=1, random_state=RANDOM_STATE)
+        size = len(group)
+        valid = min(max(1, round(size * VALIDATION_RATIO)), size - 2) if size >= 3 else 0
+        test = min(max(1, round(size * TEST_RATIO)), size - valid - 1) if size >= 3 else 0
+        groups[0].append(group.iloc[valid + test:])
+        groups[1].append(group.iloc[:valid])
+        groups[2].append(group.iloc[valid:valid + test])
+    return tuple(pd.concat(parts, ignore_index=True) for parts in groups)
 
 
 # ============================================================
@@ -287,9 +235,7 @@ def signer_aware_split(df, seed=RANDOM_STATE):
 
         n_splits=1,
 
-        test_size=(
-            VALIDATION_RATIO + TEST_RATIO
-        ),
+        test_size=max(2, round(df[SIGNER_COLUMN].nunique() * (VALIDATION_RATIO + TEST_RATIO))),
 
         random_state=seed
 
@@ -472,6 +418,8 @@ def save_splits(
         "random_state": RANDOM_STATE,
 
         "signer_aware": signer_aware,
+        "unevaluated": {name: sorted(set(train_df.class_name) - set(part.class_name))
+                        for name, part in (("validation", validation_df), ("test", test_df))},
 
         "split_ratios": {
 
@@ -554,17 +502,23 @@ def main():
 
     if signer_aware:
         classes = set(df["class_name"])
+        best = None
+        coverage = -1
         for seed in range(RANDOM_STATE, RANDOM_STATE + 64):
             try:
                 candidate = signer_aware_split(df, seed)
             except ValueError:
                 continue
-            if all(set(part["class_name"]) == classes for part in candidate):
-                train_df, validation_df, test_df = candidate
-                break
-        else:
-            logger.warning("Signer grouping could not preserve class coverage. Using video stratification.")
-            signer_aware = False
+            if set(candidate[0]["class_name"]) != classes:
+                continue
+            score = sum(part["class_name"].nunique() for part in candidate[1:])
+            if score > coverage:
+                best, coverage = candidate, score
+        if best is None:
+            raise ValueError("Cannot cover all training labels with disjoint signers")
+        train_df, validation_df, test_df = best
+    elif os.environ.get("ISL_SIGNER_METADATA"):
+        raise ValueError("Signer CSV is incomplete. Supply verified IDs for every video.")
 
     if not signer_aware:
         logger.warning(

@@ -114,12 +114,8 @@ def find_videos():
 
 def identify_class(video_path):
 
-    relative_path = video_path.relative_to(DATASET_ROOT)
-
-    if len(relative_path.parts) < 2:
-        return None
-
-    return relative_path.parts[0]
+    from sign_language.labels import sign_key
+    return sign_key(video_path.relative_to(DATASET_ROOT))
 
 
 # ============================================================
